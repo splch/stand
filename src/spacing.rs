@@ -1,6 +1,9 @@
 use super::*;
 use std::collections::BTreeMap;
 
+pub(super) const ACCIDENTAL_GAP: f32 = 0.24;
+pub(super) const LEDGER_EXTENSION: f32 = 0.25;
+
 impl Note {
     pub(super) fn scale(&self) -> f32 {
         if self.grace { 0.65 } else { 1. }
@@ -55,8 +58,8 @@ impl Cluster {
     fn accidental(&mut self, code: u16, y: f32, scale: f32) -> f32 {
         let [l, t, r, b] = font::glyph(code).2.map(|v| v * scale);
         let (top, bottom) = (y + t, y + b);
-        let gap = 0.34 * scale;
-        let mut x = self.left - gap - r;
+        let gap = ACCIDENTAL_GAP * scale;
+        let mut x = self.left - 0.34 * scale - r;
         for &[left, above, right, below] in &self.signs {
             if right + gap <= x + l {
                 break;
@@ -174,10 +177,13 @@ pub struct Spacing {
 impl Bar {
     pub fn spacing(&self, large: bool) -> Spacing {
         let chart = self.staves[0].chart();
+        let pad = if large { 0.32 } else { 0.24 };
+        let minimum = font::glyph(0xe0a4).0 / 2. + pad;
         let mut cols = BTreeMap::new();
         for n in &self.notes {
-            let (l, r, _) = cols.entry(n.time).or_insert((0.92_f32, 0.92_f32, 0.));
-            if self.staves[n.staff].mode == NotationMode::Jianpu {
+            let (l, r, _) = cols.entry(n.time).or_insert((minimum, minimum, 0.));
+            let staff = self.staves[n.staff];
+            if staff.mode == NotationMode::Jianpu {
                 *l = l.max(1.6);
                 let (dashes, dots) = views::extensions(n);
                 *r = r.max(1.6 + dots as f32 * 0.55 + dashes as f32 * 1.6);
@@ -195,17 +201,23 @@ impl Bar {
                     *l = l.max(w - n.dx - h.dx);
                     *r = r.max(w + n.dx + h.dx);
                 }
-                *l = l.max(0.3 - n.dx - h.accidental_x.min(h.dx - half));
-                *r = r.max(0.3 + half + n.dx + h.dx + n.dots as f32 * 0.55);
+                let margin = if h.y <= -1. || h.y >= staff.height() + 1. {
+                    LEDGER_EXTENSION + 0.08
+                } else {
+                    pad
+                };
+                *l = l.max(margin - n.dx - h.accidental_x.min(h.dx - half));
+                *r = r.max(margin + half + n.dx + h.dx + n.dots as f32 * 0.55);
             }
-            if !rest
-                && n.value >= 3
-                && n.beam.is_empty()
-                && !n.grace
-                && self.staves[n.staff].strings == 0
-            {
+            if !rest && n.value >= 3 && n.beam.is_empty() && !n.grace && staff.strings == 0 {
                 let up = n.stem_up();
                 *r = r.max(stem_x(up) - font::STEM / 2. + font::glyph(n.flag(up)).2[2] + 0.32);
+            }
+            // Wide marks need clearance on both sides of the beat.
+            for &code in &n.marks {
+                let extent = font::glyph(code).0 / 2. + 0.12;
+                *l = l.max(extent - n.dx);
+                *r = r.max(extent + n.dx);
             }
             for (_, s, _) in &n.lyrics {
                 let w = text_width(s, if large { 1.85 } else { 1.55 }) / 2. + 0.25;
@@ -287,19 +299,9 @@ impl Bar {
         width + 0.94
     }
     pub fn prefix(&self) -> f32 {
-        if self.staves[0].chart() {
-            return 0.;
-        }
-        5. + self
-            .staves
+        self.staves
             .iter()
-            .map(|s| {
-                if s.mode == NotationMode::Jianpu {
-                    1.5
-                } else {
-                    f32::from(s.key.abs()) * 1.2 + s.custom.iter().flatten().count() as f32 * 2.
-                }
-            })
+            .map(|s| s.prefix(|_, _, _| {}))
             .fold(0., f32::max)
     }
 }

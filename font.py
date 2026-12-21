@@ -1,5 +1,5 @@
 # /// script
-# dependencies = ["fonttools==4.69.1", "skia-pathops==0.9.2", "ufoLib2==0.19.1"]
+# dependencies = ["fonttools==4.69.1", "ufoLib2==0.19.1"]
 # ///
 """Compile Stand Alto. Run `uv run font.py --help` from the repository root."""
 
@@ -8,35 +8,38 @@ import json
 import subprocess
 from pathlib import Path
 
-import alto
 from fontTools.fontBuilder import FontBuilder
 from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.roundingPen import RoundingPen
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
+from fontTools.svgLib.path import parse_path
 from ufoLib2 import Font
+
+import alto
 
 TARGET = Path(__file__).with_name("src") / "font.rs"
 FAMILY = "Stand Alto"
 POSTSCRIPT_NAME = "StandAlto-Regular"
+VERSION = "1.002"
 
 
 def master():
     font = Font()
     font.info.familyName = FAMILY
     font.info.styleName = "Regular"
+    font.info.versionMajor, font.info.versionMinor = map(int, VERSION.split("."))
     font.info.unitsPerEm = 4 * alto.SPACE
     font.info.ascender = 800
     font.info.descender = -200
     font.newGlyph(".notdef").width = alto.SPACE
-    for code, name, width, path in sorted(alto.glyphs()):
+    for code, name, width, path, joins in alto.GLYPHS:
         glyph = font.newGlyph(name)
         glyph.unicode = code
         glyph.width = width
-        path.simplify(clockwise=True)
-        path.draw(RoundingPen(glyph.getPen()))
-        if name in alto.JOINS:
-            right, left = alto.JOINS[name]
+        parse_path(path, RoundingPen(glyph.getPen()))
+        if joins:
+            right, left = joins
             glyph.appendAnchor(dict(name="stemUpSE", x=width, y=right))
             glyph.appendAnchor(dict(name="stemDownNW", x=0, y=left))
     return font
@@ -49,7 +52,7 @@ def staff_spaces(value):
 def measure(font):
     metadata = dict(
         fontName=FAMILY,
-        fontVersion=1.0,
+        fontVersion=float(VERSION),
         engravingDefaults={k: staff_spaces(v) for k, v in alto.DEFAULTS.items()},
         glyphsWithAnchors={},
         glyphAdvanceWidths={},
@@ -80,6 +83,7 @@ def rust_source(font, metadata):
         right, left = -anchors["stemUpSE"][1], -anchors["stemDownNW"][1]
         rust.append(f"0x{font[name].unicode:x} => ({right}, {left}),")
     rust.append("_ => unreachable!(), }; if up {right} else {left} }")
+    rust.append('#[allow(clippy::approx_constant, reason = "measured bounds in staff spaces")]')
     rust.append("pub fn glyph(code: u16) -> (f32, &'static str, [f32;4]) { match code {")
     for name, width in metadata["glyphAdvanceWidths"].items():
         glyph = font[name]
@@ -110,7 +114,9 @@ def export(font, metadata, directory):
         g.draw(pen)
         outlines[g.name] = pen.getCharString()
         metrics[g.name] = (g.width, round(g.getLeftMargin(font) or 0))
-    fb.setupCFF(POSTSCRIPT_NAME, dict(FullName=FAMILY, FamilyName=FAMILY, Weight="Regular"), outlines, {})
+    fb.font["head"].fontRevision = float(VERSION)
+    info = dict(FullName=FAMILY, FamilyName=FAMILY, Weight="Regular", version=VERSION)
+    fb.setupCFF(POSTSCRIPT_NAME, info, outlines, {})
     fb.setupHorizontalMetrics(metrics)
     fb.setupHorizontalHeader(ascent=font.info.ascender, descent=font.info.descender)
     fb.setupNameTable(
@@ -119,7 +125,7 @@ def export(font, metadata, directory):
             styleName=font.info.styleName,
             fullName=FAMILY,
             psName=POSTSCRIPT_NAME,
-            version="Version 1.000",
+            version=f"Version {VERSION}",
         )
     )
     boxes = metadata["glyphBBoxes"].values()

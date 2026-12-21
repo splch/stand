@@ -13,6 +13,57 @@ impl Staff {
             f32::from(self.lines) - f32::from(self.line)
         }
     }
+
+    // Use the same advances to measure and draw the clef and key signature.
+    pub(super) fn prefix(self, mut draw: impl FnMut(f32, f32, u16)) -> f32 {
+        if self.chart() {
+            return 0.;
+        }
+        if self.mode == NotationMode::Jianpu {
+            return 6.5;
+        }
+        if self.strings > 0 {
+            draw(0.35, self.height() / 2., self.clef);
+            return 1.35 + font::glyph(self.clef).0;
+        }
+        let cy = self.clef_y();
+        let clef = match (self.mode, self.clef) {
+            (NotationMode::Chant, 0xe05c) => 0xe906,
+            (NotationMode::Chant, 0xe062) => 0xe902,
+            _ => self.clef,
+        };
+        draw(0.5, cy, clef);
+        let mut x = 0.5 + font::glyph(clef).0 + 0.7;
+        let mut accidental = |y, code| {
+            draw(x, y, code);
+            x += font::glyph(code).0 + spacing::ACCIDENTAL_GAP;
+        };
+        let base = match self.clef {
+            0xe05c => 0.,
+            0xe062 => 3.,
+            _ => 4.,
+        };
+        for (i, alteration) in self.custom.into_iter().enumerate() {
+            if let Some(value) = alteration {
+                let y = (2. * cy + base - i as f32).rem_euclid(7.) / 2.;
+                accidental(y, musicxml::accidental(value));
+            }
+        }
+        let (code, steps) = if self.key < 0 {
+            (0xe260, [2., 0.5, 2.5, 1., 3., 1.5, 3.5])
+        } else {
+            (0xe262, [0., 1.5, -0.5, 1., 2.5, 0.5, 2.])
+        };
+        let shift = match self.clef {
+            0xe062 | 0xe064 | 0xe065 => 1.,
+            0xe05c => 0.5,
+            _ => 0.,
+        };
+        for y in steps.into_iter().take(self.key.unsigned_abs() as usize) {
+            accidental(y + shift, code);
+        }
+        x + 0.4
+    }
 }
 
 impl Item {
@@ -228,10 +279,6 @@ impl Page {
         self.line(x, y, 0., height, if heavy { 0.5 } else { 0.16 });
     }
     fn staff(&mut self, s: Staff, left: f32, right: f32) {
-        if s.strings > 0 {
-            self.glyph(left + 0.35, s.height() / 2., s.clef, 1., "");
-            return;
-        }
         if s.chart() {
             self.barline(left, "", 4.);
             return;
@@ -247,49 +294,12 @@ impl Page {
             );
             return;
         }
-        for l in 0..s.lines {
-            self.line(left, l as f32, right - left, 0., font::STAFFLINE);
-        }
-        let cy = s.clef_y();
-        let clef = match (s.mode, s.clef) {
-            (NotationMode::Chant, 0xe05c) => 0xe906,
-            (NotationMode::Chant, 0xe062) => 0xe902,
-            _ => s.clef,
-        };
-        self.glyph(left + 0.5, cy, clef, 1., "");
-        let mut x = left + 3.9;
-        for (i, a) in s.custom.iter().enumerate() {
-            if let Some(a) = a {
-                let base = match s.clef {
-                    0xe05c => 0,
-                    0xe062 => 3,
-                    _ => 4,
-                };
-                let y = (2. * cy + 7. + base as f32 - i as f32).rem_euclid(7.) / 2.;
-                let g = musicxml::accidental(*a);
-                self.glyph(x, y, g, 1., "");
-                x += font::glyph(g).0 + 0.3;
+        if s.strings == 0 {
+            for l in 0..s.lines {
+                self.line(left, l as f32, right - left, 0., font::STAFFLINE);
             }
         }
-        let (code, steps) = if s.key < 0 {
-            (0xe260, [2., 0.5, 2.5, 1., 3., 1.5, 3.5])
-        } else {
-            (0xe262, [0., 1.5, -0.5, 1., 2.5, 0.5, 2.])
-        };
-        let shift = match s.clef {
-            0xe062 | 0xe064 | 0xe065 => 1.,
-            0xe05c => 0.5,
-            _ => 0.,
-        };
-        for k in 0..s.key.unsigned_abs() {
-            self.glyph(
-                left + 3.9 + k as f32 * 1.2,
-                steps[k as usize] + shift,
-                code,
-                1.,
-                "",
-            );
-        }
+        s.prefix(|x, y, code| self.glyph(left + x, y, code, 1., ""));
     }
 }
 
@@ -606,22 +616,7 @@ impl Page {
         for &(x, h, rise) in carry.arcs.values() {
             self.arc(x, h, right, h, rise);
         }
-        let mut sky = Sky::default();
-        for item in &self.items {
-            if !matches!(item.shape, Shape::Arc { .. }) {
-                sky.include(std::slice::from_ref(item));
-            }
-        }
-        // Lift slurs over intervening beams and ornaments, retaining the endpoint slope.
-        for item in &mut self.items {
-            if let Shape::Arc { width, dy, rise } = &item.shape {
-                if *rise < -1. && *width > 3. {
-                    let top = sky.edge(item.x + 1., item.x + width - 1., false);
-                    item.y = item.y.min(top - 0.45 - dy.max(0.));
-                }
-                sky.include(std::slice::from_ref(item));
-            }
-        }
+        let mut sky = self.music_skyline();
         let baseline = sky.edge(left, right, true) + 2.2;
         let from = self.items.len();
         let dotted = lyrics.iter().any(|v| v.3 != 0);
@@ -658,6 +653,41 @@ impl Page {
         }
         sky.include(&self.items[from..]);
         self.stack_labels(&mut sky);
+        sky
+    }
+
+    fn music_skyline(&mut self) -> Sky {
+        let mut sky = Sky::default();
+        let mut ornaments = vec![];
+        for item in &mut self.items {
+            match item.shape {
+                Shape::Arc { .. } => {}
+                Shape::Glyph {
+                    code: 0xe566..=0xe56d,
+                    ..
+                } => ornaments.push(item),
+                _ => sky.include(std::slice::from_ref(item)),
+            }
+        }
+        // Clear stems in every voice before adding ornaments to the skyline.
+        // Otherwise adjacent ornaments in the same bin push each other up.
+        for item in &mut ornaments {
+            let [l, _, r, b] = item.bounds();
+            item.y -= (b + 0.25 - sky.edge(l, r, false)).max(0.);
+        }
+        for item in ornaments {
+            sky.include(std::slice::from_ref(item));
+        }
+        // Lift slurs over beams and ornaments without changing their slope.
+        for item in &mut self.items {
+            if let Shape::Arc { width, dy, rise } = &item.shape {
+                if *rise < -1. && *width > 3. {
+                    let top = sky.edge(item.x + 1., item.x + width - 1., false);
+                    item.y = item.y.min(top - 0.45 - dy.max(0.));
+                }
+                sky.include(std::slice::from_ref(item));
+            }
+        }
         sky
     }
 
@@ -758,7 +788,7 @@ impl Page {
             let cx = x + h.dx;
             let symbol = h.symbol.unwrap_or(code);
             let half = font::glyph(symbol).0 * scale / 2.;
-            let ledger = half + 0.36 * scale;
+            let ledger = half + spacing::LEDGER_EXTENSION * scale;
             let edge = h.y.clamp(0., height);
             for l in 1..=(h.y - edge).abs() as i32 {
                 self.line(
