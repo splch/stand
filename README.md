@@ -97,7 +97,13 @@ Stand reads uncompressed UTF-8 `score-partwise` files. Extract `.mxl` archives f
 | TAB | Each note needs a string number, starting at 1 on the top line. A missing fret prints as `?`. |
 | Symbols in text | Stand uses Alto outlines or text equivalents such as `Ped.` and percussion names. Unknown private-use characters depend on the viewer’s fonts. |
 
-Stand rejects malformed XML, scores over three million XML nodes, unsupported clefs, and invalid pitch octaves. It places rests automatically if their display positions are invalid.
+Stand places rests automatically if their display positions are invalid. It rejects unsupported clefs and scores over three million XML nodes.
+
+### Recovery
+
+Stand tries to fix common XML errors by default. It also accepts octaves −1 and 10 and can infer two staves from numbered clefs and notes. **Check stderr or `Score::warnings` for repairs.** A misplaced end tag can change the music.
+
+To disable repairs, pass `--strict` before the filename or `--excerpt`, or call `Score::parse_strict`. Neither mode validates the MusicXML schema. Use `stand_engraver::repair_xml` for XML alone.
 
 ## Development
 
