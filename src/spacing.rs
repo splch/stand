@@ -117,7 +117,7 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
         for n in &mut b.notes {
             let vs = &voices[&n.staff];
             if vs.len() > 1 {
-                n.stem.get_or_insert(Some(&n.voice) == vs.first());
+                n.stem.get_or_insert(vs.first() == Some(&n.voice));
             }
             let cluster = columns
                 .entry(n.cluster_key())
@@ -238,7 +238,7 @@ impl Bar {
                 },
             );
             min += r;
-            let beats = times.next().unwrap().saturating_sub(t) as f32 / 65536.;
+            let beats = times.next().unwrap().saturating_sub(t) as f32 / TICKS_PER_QUARTER as f32;
             spring += (1.9 + 0.55 * beats.max(0.0625).log2()).clamp(0.45, 4.);
         }
         min += if self.end == "repeat" { 1.8 } else { 0.4 };

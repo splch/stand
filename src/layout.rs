@@ -252,6 +252,7 @@ impl Measure<'_> {
     }
 }
 impl Score {
+    /// Paginate in staff spaces. A system that cannot fit expands the page.
     pub fn layout(&self, width: f32, height: f32) -> Vec<Page> {
         self.pages(width, height, None)
     }
@@ -264,6 +265,8 @@ impl Score {
         p.height = p.systems.last().unwrap().1 + 0.6;
         p
     }
+
+    /// Keep the first `bars` printed bars, always retaining at least one.
     pub fn truncate(&mut self, bars: usize) {
         self.bars.truncate(bars.max(1));
     }
@@ -555,8 +558,12 @@ impl Page {
             }
         }
         sky.include(&self.items[from..]);
-        // Voices can supply several syllables or tuplet numbers at one position.
-        // Preserve horizontal alignment; stack only labels whose ink actually meets.
+        self.stack_labels(&mut sky);
+        sky
+    }
+
+    // Keep syllables and tuplet numbers on their beats when voices overlap.
+    fn stack_labels(&mut self, sky: &mut Sky) {
         let mut labels = Vec::<[f32; 4]>::new();
         for item in &mut self.items {
             if !matches!(item.shape, Shape::Text { .. }) {
@@ -578,7 +585,6 @@ impl Page {
             labels.push(rect);
             sky.include(std::slice::from_ref(item));
         }
-        sky
     }
 }
 

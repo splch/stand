@@ -33,7 +33,14 @@ fn chord_symbols_and_verse_lines_have_room() {
 #[test]
 fn one_rest_keeps_all_written_ids() {
     let rest = "<note><rest/><duration>4</duration></note>";
-    let p=music(&format!(r#"<measure id="a"><attributes><measure-style><multiple-rest>2</multiple-rest></measure-style></attributes>{rest}</measure><measure id="b">{rest}</measure>"#)).excerpt(50.,2);
+    let measures = format!(
+        r#"<measure id="a">
+            <attributes><measure-style><multiple-rest>2</multiple-rest></measure-style></attributes>
+            {rest}
+        </measure>
+        <measure id="b">{rest}</measure>"#
+    );
+    let p = music(&measures).excerpt(50., 2);
     assert_eq!(p.bars.len(), 1);
     assert_eq!(p.bars[0].ids, ["a", "b"]);
     assert!(p.svg().contains(">2</text>"));
@@ -78,22 +85,23 @@ fn mid_measure_clef_precedes_the_new_pitch_position() {
 
 #[test]
 fn beam_between_staves_and_cross_system_wedge() {
-    let p=music(r#"<measure><attributes><staves>2</staves><clef number="2"><sign>F</sign><line>4</line></clef></attributes>
+    let measures = r#"<measure><attributes><staves>2</staves><clef number="2"><sign>F</sign><line>4</line></clef></attributes>
     <direction><direction-type><wedge type="crescendo"/></direction-type></direction>
     <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><type>eighth</type><staff>1</staff><beam>begin</beam></note>
     <note><pitch><step>A</step><octave>3</octave></pitch><duration>1</duration><type>eighth</type><staff>2</staff><beam>end</beam></note></measure>
-    <measure><note><rest/><duration>4</duration></note><direction><direction-type><wedge type="stop"/></direction-type></direction></measure>"#).excerpt(56.,1);
+    <measure><note><rest/><duration>4</duration></note><direction><direction-type><wedge type="stop"/></direction-type></direction></measure>"#;
+    let p = music(measures).excerpt(56., 1);
     assert_eq!(p.systems.len(), 2);
     let bar = &p.bars[0];
     assert!(p.items.iter().any(
-        |i| matches!(i.shape, Shape::Line{dx,weight,..} if dx>1. && weight>0.4)
+        |i| matches!(i.shape, Shape::Line { dx, weight, .. } if dx > 1. && weight > 0.4)
             && i.y > bar.y + 4.
             && i.y < bar.y + bar.height - 4.
     ));
     assert_eq!(
         p.items
             .iter()
-            .filter(|i| matches!(i.shape,Shape::Line{dy,weight:0.13,..} if dy!=0.))
+            .filter(|i| matches!(i.shape, Shape::Line { dy, weight: 0.13, .. } if dy != 0.))
             .count(),
         4
     );

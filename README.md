@@ -1,31 +1,31 @@
 # Stand
 
-Stand is a Rust library and command-line tool that turns partwise MusicXML into SVG sheet music. The library also gives you a rectangle for each printed bar, so you can highlight a measure or follow it across page breaks when the score reflows.
+Stand converts partwise MusicXML to SVG sheet music. Use the CLI to render a score or the Rust library to highlight bars and track them across page breaks as the score reflows.
 
 ## Render a score
 
-With current stable Rust and Cargo, run these commands from the repository root:
+With stable Rust and Cargo, run from the repository root:
 
 ```sh
 mkdir -p output
 cargo run --locked -- tests/alto.musicxml output
 ```
 
-Open `output/page-1.svg` in a browser. The [sample score](tests/alto.musicxml) fits on one page and uses all 86 glyphs in Stand Alto, the built-in music typeface. Stand embeds the music symbols as SVG paths. Lyrics, labels, and fret numbers use the viewer’s text fonts.
+Open `output/page-1.svg` in a browser. The one-page [sample](tests/alto.musicxml) uses all 86 glyphs in Stand Alto, the built-in music typeface. Stand embeds music symbols as SVG paths. Lyrics, labels, and fret numbers use the viewer’s fonts.
 
-To install the CLI from this checkout, run `cargo install --locked --path .`. Then use `stand-engraver score.musicxml [output-directory]`. It writes `page-1.svg`, `page-2.svg`, and so on, replacing files with those names. The directory must already exist and defaults to the current directory.
+Install the CLI with `cargo install --locked --path .`, then run `stand-engraver score.musicxml [output-directory]`. The CLI writes `page-1.svg`, `page-2.svg`, and so on, overwriting files with those names. Use an existing directory or omit it to write to the current directory.
 
-For one continuous image without the title block, pipe MusicXML through `--excerpt`:
+For one continuous image without the title block, pass MusicXML to `--excerpt` on standard input:
 
 ```sh
 cargo run --locked -- --excerpt 64 1 < tests/alto.musicxml > output/excerpt.svg
 ```
 
-The arguments are the target width in **staff spaces** and the maximum number of printed bars per line. One staff space is the distance between adjacent lines on a standard staff. This example puts each bar on its own line. The image includes the whole score; use `Score::truncate` to keep only the opening bars.
+`--excerpt` takes a target width in **staff spaces** and a maximum number of printed bars per line. A staff space is the distance between adjacent lines on a standard staff. The example renders the whole score at one bar per line. To keep only the opening bars, use `Score::truncate` in Rust.
 
 ## Use the Rust library
 
-From another Rust project, run `cargo add --path /path/to/stand`. Parse once, then call `layout` again whenever the available space changes. The CLI uses the same 100 × 140 staff-space target as this example:
+Run `cargo add --path /path/to/stand` in your Rust project. Parse the score once and call `layout` whenever the available space changes. This example uses the CLI’s 100 × 140 staff-space target:
 
 ```rust
 use stand_engraver::Score;
@@ -49,19 +49,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 ### Match the page to the source
 
-- `Page::bars` contains one `Anchor` per printed bar across all parts. Its rectangle spans the top staff line to the bottom staff line. `system` indexes the line of music on that page, starting at zero.
-- `Anchor::ids` holds the MusicXML measure IDs. If a measure lacks an `id`, Stand uses zero-based part and measure positions, such as `p0m0`, rather than the printed measure number. A collapsed multimeasure rest keeps all its IDs; `count` gives the number of written bars it covers.
-- `Page::systems` gives the top and bottom of each system including markings. For individual shapes, `Item::bounds()` returns `[left, top, right, bottom]`. The SVG exposes note IDs on noteheads, rests, and frets through `data-note`.
+- `Page::bars` holds one `Anchor` per printed bar. Its rectangle spans all parts, from the top staff line to the bottom one.
+- `Anchor::ids` lists the source measure IDs. For a missing `id`, Stand uses zero-based part and measure positions (`p0m0`), not the printed measure number. A multimeasure rest retains every ID. `Anchor::count` tells you how many written bars it covers.
+- `Anchor::system` indexes `Page::systems` from zero. Each entry gives the top and bottom of a line of music, including markings.
+- `Item::bounds()` returns `[left, top, right, bottom]` for a shape. In the SVG, `data-note` links noteheads, rests, and frets to source note IDs.
 
 Coordinates start at the top left of each page and increase rightward and downward. A dense system can exceed the requested dimensions, so use `page.width` and `page.height` when scaling overlays. One staff space equals 8 pixels at the SVG’s default size or 180 units in its `viewBox`.
 
 ## MusicXML support
 
-Use uncompressed UTF-8 MusicXML with a `score-partwise` root. Stand matches measures by position, so every part must have the same number of measures in the same order. Extract `.mxl` archives before rendering. Stand draws repeats and endings as written rather than expanding them into playback order.
+Extract `.mxl` archives first. Stand reads uncompressed UTF-8 MusicXML with a `score-partwise` root. It matches measures by position, so all parts must have the same number of measures in the same order. Stand draws repeats and endings as written, not in playback order.
 
 Stand handles multiple voices and staves, cross-staff beams, clef changes, ties, slurs, lyrics, chord symbols and diagrams, dynamics, percussion, and tablature. TAB notes need a string number, with string 1 at the top. A missing fret appears as `?` rather than an open string.
 
-Stand implements a subset of MusicXML. It ignores some elements and rejects others, including unsupported clefs and note values. Check the rendered score when trying a new exporter.
+Stand ignores some MusicXML elements and rejects others, including unsupported clefs and note values. Check the output when you switch exporters.
 
 ## Development
 
@@ -74,7 +75,7 @@ cargo test --locked
 uv run font.py --check
 ```
 
-For a visual check, `cargo run --locked --example proof -- tests/alto.musicxml` saves the first page as `tests/alto.png`. To check a local directory of `.xml` and `.musicxml` scores for clipping and overlapping labels, run:
+Run `cargo run --locked --example proof -- tests/alto.musicxml` to save the first page as `tests/alto.png` for review. To check local `.xml` and `.musicxml` scores for clipping and overlapping labels, run:
 
 ```sh
 STAND_CORPUS=/path/to/scores cargo test --locked --test corpus -- --ignored --nocapture

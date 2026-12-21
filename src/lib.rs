@@ -8,6 +8,9 @@ mod spacing;
 mod svg;
 mod tab;
 
+const TICKS_PER_QUARTER: u32 = 65_536;
+
+/// A parsed score that can reflow without rereading the MusicXML.
 pub struct Score {
     pub title: String,
     pub composer: String,
@@ -93,6 +96,7 @@ struct Head {
     symbol: Option<u16>,
 }
 
+/// A rendered page. Coordinates start at the top left and increase rightward and downward.
 #[derive(Default)]
 pub struct Page {
     pub width: f32,
@@ -108,10 +112,13 @@ pub struct Page {
     pub groups: Vec<(usize, usize, i8, u8)>,
 }
 
-/// One box across all parts, from the first staff line to the last. Page-local units.
+/// One printed bar across all parts, from the top staff line to the bottom one.
 pub struct Anchor {
+    /// Source measure IDs for all parts and all bars in a multimeasure rest.
     pub ids: Vec<String>,
+    /// Number of written bars this rectangle covers.
     pub count: usize,
+    /// Zero-based index into [`Page::systems`].
     pub system: usize,
     pub x: f32,
     pub y: f32,

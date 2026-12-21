@@ -19,6 +19,42 @@ pub(super) fn span(node: Node, tags: &[&str]) -> (bool, bool) {
     (at("start"), at("stop"))
 }
 
+fn note_value(n: Node, duration: f64, chord_value: Option<u16>) -> Result<u16, String> {
+    match text(n, "type") {
+        "breve" | "whole" => Ok(0),
+        "half" => Ok(1),
+        "quarter" => Ok(2),
+        "eighth" => Ok(3),
+        "16th" => Ok(4),
+        "32nd" => Ok(5),
+        "64th" => Ok(6),
+        "128th" => Ok(7),
+        "256th" => Ok(8),
+        "" if let Some(value) = chord_value => Ok(value),
+        "" if duration >= 3. && has(n, "rest") => Ok(0),
+        "" if duration > 0. => Ok((2. - duration.log2()).round().clamp(0., 8.) as u16),
+        "" if has(n, "grace") => Ok(3),
+        "" if has(n, "rest") => Ok(0),
+        _ => Err("unsupported note value".into()),
+    }
+}
+
+// Numbered notation encodes octave dots in the lyric color.
+fn octave_dots(lyric: Node) -> i8 {
+    if lyric.attribute("name") != Some("note numbers") {
+        return 0;
+    }
+    let color = lyric
+        .attribute("color")
+        .unwrap_or("")
+        .trim_start_matches("#00");
+    match u16::from_str_radix(color, 16) {
+        Ok(code @ 257..=260) => (code - 256) as i8,
+        Ok(code @ 513..=516) => -((code - 512) as i8),
+        _ => 0,
+    }
+}
+
 impl Bar {
     // A MusicXML backup can move the next voice behind a clef change.
     fn staff_at(&self, staff: usize, time: u32) -> Staff {
@@ -320,23 +356,8 @@ impl Score {
                                 .position(|a| a.staff == staff_index && a.voice == voice)
                                 .map_or(b.notes.len(), |i| chord_start + i);
                             if index == b.notes.len() {
-                                let value = match text(n, "type") {
-                                    "" if chord => b.notes[chord_start].value,
-                                    "breve" | "whole" => 0,
-                                    "half" => 1,
-                                    "quarter" => 2,
-                                    "eighth" => 3,
-                                    "16th" => 4,
-                                    "32nd" => 5,
-                                    "64th" => 6,
-                                    "128th" => 7,
-                                    "256th" => 8,
-                                    "" if has(n, "rest") && dt >= 3. => 0,
-                                    "" if dt > 0. => (2. - dt.log2()).round().clamp(0., 8.) as u16,
-                                    "" if has(n, "grace") => 3,
-                                    "" if has(n, "rest") => 0,
-                                    _ => return Err("unsupported note value".into()),
-                                };
+                                let chord_value = chord.then(|| b.notes[chord_start].value);
+                                let value = note_value(n, dt, chord_value)?;
                                 let marks = [
                                     ("down-bow", 0xe610),
                                     ("up-bow", 0xe612),
@@ -395,23 +416,7 @@ impl Score {
                                 if matches!(text(l, "syllabic"), "begin" | "middle") {
                                     s.push('-');
                                 }
-                                let dots = if l.attribute("name") == Some("note numbers") {
-                                    let code = u16::from_str_radix(
-                                        l.attribute("color")
-                                            .unwrap_or("")
-                                            .trim_start_matches("#00"),
-                                        16,
-                                    )
-                                    .unwrap_or(0);
-                                    match code {
-                                        257..=260 => (code - 256) as i8,
-                                        513..=516 => -((code - 512) as i8),
-                                        _ => 0,
-                                    }
-                                } else {
-                                    0
-                                };
-                                note.lyrics.push((verse - 1, s, dots));
+                                note.lyrics.push((verse - 1, s, octave_dots(l)));
                             }
                             if !has(n, "rest") {
                                 let mut h = if staff.strings > 0 {
@@ -539,5 +544,5 @@ fn head(
 
 // Quantize only column keys, never the accumulating MusicXML cursor.
 fn ticks(q: f64) -> u32 {
-    (q * 65536.0).round() as u32
+    (q * TICKS_PER_QUARTER as f64).round() as u32
 }

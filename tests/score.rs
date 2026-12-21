@@ -17,7 +17,7 @@ fn guitar_low_e_and_lyric() {
     let head = p
         .items
         .iter()
-        .find(|i| matches!(&i.shape, Shape::Glyph{id,..} if id=="bass"))
+        .find(|i| matches!(&i.shape, Shape::Glyph { id, .. } if id == "bass"))
         .unwrap();
     // E2 sounds an octave below the E3 below the third lower ledger line.
     assert!((head.y - p.bars[0].y - 7.5).abs() < 0.001);
@@ -37,12 +37,17 @@ fn guitar_low_e_and_lyric() {
 
 #[test]
 fn reflow_keeps_written_bars_chords_and_ties() {
-    let bars=(0..12).map(|i|format!(r#"<measure id="m{i}">
+    let measure = |i| {
+        format!(
+            r#"<measure id="m{i}">
         <note id="low"><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type></note>
         <note id="high"><chord/><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type></note>
         <note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type><tie type="start"/></note>
         <note><pitch><step>G</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type><tie type="stop"/></note>
-    </measure>"#)).collect::<String>();
+    </measure>"#
+        )
+    };
+    let bars = (0..12).map(measure).collect::<String>();
     let music = score(&bars);
     let pages = music.layout(36., 40.);
     assert!(pages.len() > music.layout(100., 140.).len());
@@ -75,5 +80,8 @@ fn reflow_keeps_written_bars_chords_and_ties() {
 
 #[test]
 fn rejects_invalid_staff() {
-    assert!(Score::parse("<score-partwise><part><measure><note><staff>0</staff><rest/></note></measure></part></score-partwise>").is_err());
+    let xml = "<score-partwise><part><measure>
+        <note><staff>0</staff><rest/></note>
+    </measure></part></score-partwise>";
+    assert!(Score::parse(xml).is_err());
 }

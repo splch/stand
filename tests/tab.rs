@@ -24,7 +24,7 @@ fn strings_break_around_frets_and_bends_keep_their_targets() {
         assert!((frets[0].y - frets[1].y - p.bars[0].height).abs() < 1e-5);
         for f in frets {
             assert!(!p.items.iter().any(
-                |i| matches!(i.shape, Shape::Line{dx,dy:0.,..} if i.y==f.y && i.x<f.x && i.x+dx>f.x)
+                |i| matches!(i.shape, Shape::Line { dx, dy: 0., .. } if i.y == f.y && i.x < f.x && i.x + dx > f.x)
             ));
         }
         let svg = p.svg();
@@ -78,14 +78,15 @@ fn tab_connections_survive_a_system_break() {
 
 #[test]
 fn drum_positions_and_similes_are_written_not_expanded() {
-    let p=Score::parse(r#"<score-partwise><part>
+    let xml = r#"<score-partwise><part>
         <measure><attributes><clef><sign>percussion</sign></clef></attributes>
         <note id="hat"><unpitched><display-step>G</display-step><display-octave>5</display-octave></unpitched><duration>1</duration><type>quarter</type><notehead>x</notehead></note></measure>
         <measure><attributes><measure-style><measure-repeat type="start">1</measure-repeat></measure-style></attributes><note><rest/><duration>4</duration></note></measure>
-        </part></score-partwise>"#).unwrap().excerpt(60.,2);
+        </part></score-partwise>"#;
+    let p = Score::parse(xml).unwrap().excerpt(60., 2);
     assert_eq!(p.bars.len(), 2);
     assert!(p.items.iter().any(
-        |i| matches!(&i.shape,Shape::Glyph{code:0xe0a9,id,..} if id=="hat" && i.y<p.bars[0].y)
+        |i| matches!(&i.shape,Shape::Glyph { code: 0xe0a9, id, .. } if id == "hat" && i.y < p.bars[0].y)
     ));
     assert!(
         p.items
