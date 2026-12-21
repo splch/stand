@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 fn specimen_glyphs_are_defined_and_stay_inside_the_page() {
     let music = Score::parse(include_str!("alto.musicxml")).unwrap();
     for width in [48., 100.] {
+        let mut codes = BTreeSet::new();
         for page in music.layout(width, 140.) {
             let svg = page.svg();
             let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -18,6 +19,7 @@ fn specimen_glyphs_are_defined_and_stay_inside_the_page() {
             }
             for item in page.items {
                 if let Shape::Glyph { code, .. } = item.shape {
+                    codes.insert(code);
                     let [l, t, r, b] = item.bounds();
                     assert!(
                         0. <= l && l < r && r <= page.width && 0. <= t && t < b && b <= page.height,
@@ -26,6 +28,7 @@ fn specimen_glyphs_are_defined_and_stay_inside_the_page() {
                 }
             }
         }
+        assert_eq!(codes.len(), 86);
     }
 }
 
@@ -58,6 +61,70 @@ fn double_flats_clear_the_chord_and_disjoint_signs_share_a_column() {
     assert_eq!(flats[0][0], flats[1][0]);
     assert!(sharp[2] + 0.2 < flats[0][0]);
     assert!(heads.iter().all(|h| flats[0][2] + 0.2 < h[0]));
+}
+
+#[test]
+fn compressed_sixteenths_clear_the_key_and_ledger_lines() {
+    let mut notes = String::from(
+        "<attributes><divisions>4</divisions><key><fifths>-4</fifths></key></attributes>",
+    );
+    for (i, step) in "CCFGFGFGFGFG".chars().enumerate() {
+        let beam = ["begin", "continue", "continue", "end"][i % 4];
+        notes.push_str(&format!(
+            "<note><pitch><step>{step}</step><octave>4</octave></pitch>
+             <duration>1</duration><type>16th</type><beam number=\"1\">{beam}</beam></note>"
+        ));
+    }
+    let page = row(&notes);
+    let flats: Vec<_> = glyph_boxes(&page, 0xe260).collect();
+    let heads: Vec<_> = glyph_boxes(&page, 0xe0a4).collect();
+    assert_eq!(flats.len(), 4);
+    assert_eq!(heads.len(), 12);
+    assert!(flats.windows(2).all(|p| p[0][2] < p[1][0]));
+    assert!(flats[3][2] < heads[0][0]);
+    assert!(heads.windows(2).all(|p| p[0][2] < p[1][0]));
+    let bottom = page.bars[0].y + page.bars[0].height;
+    let ledgers: Vec<_> = page
+        .items
+        .iter()
+        .filter_map(|item| match item.shape {
+            Shape::Line { dx, dy: 0., .. } if item.y > bottom => Some((item.x, item.x + dx)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(ledgers.len(), 2);
+    assert!(ledgers[0].1 < ledgers[1].0);
+}
+
+#[test]
+fn adjacent_turns_stay_separate_at_minimum_width() {
+    let note = "<note><pitch><step>G</step><octave>4</octave></pitch>
+        <duration>1</duration><type>quarter</type>
+        <notations><ornaments><turn/></ornaments></notations></note>";
+    let page = row(&note.repeat(16));
+    let turns: Vec<_> = glyph_boxes(&page, 0xe567).collect();
+    assert_eq!(turns.len(), 16);
+    assert!(turns.windows(2).all(|p| p[0][2] < p[1][0]));
+    assert!(turns.iter().all(|turn| turn[1] == turns[0][1]));
+}
+
+#[test]
+fn turn_clears_both_voices_in_either_order() {
+    let upper = "<note><pitch><step>D</step><octave>5</octave></pitch>
+        <duration>1</duration><voice>1</voice><stem>up</stem></note>";
+    let lower = "<note><pitch><step>G</step><octave>4</octave></pitch>
+        <duration>1</duration><voice>2</voice><stem>down</stem>
+        <notations><ornaments><turn/></ornaments></notations></note>";
+    for (a, b) in [(upper, lower), (lower, upper)] {
+        let page = row(&format!("{a}<backup><duration>1</duration></backup>{b}"));
+        let turn = glyph_boxes(&page, 0xe567).next().unwrap();
+        let stem = page
+            .items
+            .iter()
+            .find(|i| matches!(i.shape, Shape::Line { dx: 0., dy, .. } if dy < 0.))
+            .unwrap();
+        assert!(turn[3] < stem.bounds()[1]);
+    }
 }
 
 // Sum pixel opacity over a glyph's box in square staff spaces.
@@ -98,5 +165,31 @@ fn half_notes_stay_distinct_on_and_between_staff_lines() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn key_signatures_follow_the_clef_line_and_staff_height() {
+    let sharp = "<fifths>1</fifths>";
+    let quarter_sharp = "<key-step>F</key-step><key-alter>0.5</key-alter>";
+    for (clef, line, lines, change, key, code, octave) in [
+        ("C", 4, 5, 0, sharp, 0xe262, 4),
+        ("G", 2, 4, 0, sharp, 0xe262, 4),
+        ("F", 4, 5, -1, quarter_sharp, 0xe282, 2),
+    ] {
+        let page = row(&format!(
+            "<attributes><key>{key}</key><clef><sign>{clef}</sign><line>{line}</line>
+             <clef-octave-change>{change}</clef-octave-change></clef>
+             <staff-details><staff-lines>{lines}</staff-lines></staff-details></attributes>
+             <note><pitch><step>F</step><octave>{octave}</octave></pitch><duration>1</duration></note>"
+        ));
+        let y = |target| {
+            page.items
+                .iter()
+                .find(|i| matches!(i.shape, Shape::Glyph { code, .. } if code == target))
+                .unwrap()
+                .y
+        };
+        assert_eq!(y(code), y(0xe0a4), "{clef} clef on line {line}");
     }
 }
