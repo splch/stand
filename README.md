@@ -1,92 +1,87 @@
 # Stand
 
-Stand renders uncompressed, partwise MusicXML as self-contained SVG pages.
-The Rust library also returns the positions of bars, staves and systems so you
-can highlight a measure or follow a score without parsing SVG.
+Stand is a Rust library and command-line tool that turns partwise MusicXML into SVG sheet music. The library also gives you a rectangle for each printed bar, so you can highlight a measure or follow it across page breaks when the score reflows.
 
 ## Render a score
 
-From the repository root, try the included score with stable Rust:
+With current stable Rust and Cargo, run these commands from the repository root:
 
 ```sh
 mkdir -p output
-cargo run -- tests/alto.musicxml output/
+cargo run --locked -- tests/alto.musicxml output
 ```
 
-Open `output/page-1.svg` in a browser. For your own score, choose one of these
-commands. Each replaces matching output files.
+Open `output/page-1.svg` in a browser. The [sample score](tests/alto.musicxml) fits on one page and uses all 86 glyphs in Stand Alto, the built-in music typeface. Stand embeds the music symbols as SVG paths. Lyrics, labels, and fret numbers use the viewer’s text fonts.
+
+To install the CLI from this checkout, run `cargo install --locked --path .`. Then use `stand-engraver score.musicxml [output-directory]`. It writes `page-1.svg`, `page-2.svg`, and so on, replacing files with those names. The directory must already exist and defaults to the current directory.
+
+For one continuous image without the title block, pipe MusicXML through `--excerpt`:
 
 ```sh
-cargo run -- score.musicxml output/                         # page-1.svg, page-2.svg, …
-cargo run --example proof -- score.musicxml                # first page as score.png (resvg)
-cargo run -- --excerpt 80 4 < score.musicxml > excerpt.svg # 80 staff spaces, 4 bars per line
+cargo run --locked -- --excerpt 64 1 < tests/alto.musicxml > output/excerpt.svg
 ```
 
-## Use the library
+The arguments are the target width in **staff spaces** and the maximum number of printed bars per line. One staff space is the distance between adjacent lines on a standard staff. This example puts each bar on its own line. The image includes the whole score; use `Score::truncate` to keep only the opening bars.
 
-```sh
-cargo add stand-engraver --git https://github.com/splch/stand --tag v0.1.0
-```
+## Use the Rust library
 
-Parse once and reuse the score at different page sizes:
+From another Rust project, run `cargo add --path /path/to/stand`. Parse once, then call `layout` again whenever the available space changes. The CLI uses the same 100 × 140 staff-space target as this example:
 
 ```rust
-let score = stand_engraver::Score::parse(xml)?;
-let pages = score.layout(100., 140.);
-let svg = pages[0].svg();
+use stand_engraver::Score;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let xml = std::fs::read_to_string("tests/alto.musicxml")?;
+    let mut score = Score::parse(&xml)?;
+
+    for (i, page) in score.layout(100.0, 140.0).iter().enumerate() {
+        for bar in &page.bars {
+            println!("Page {}: {:?} at ({}, {})", i + 1, bar.ids, bar.x, bar.y);
+        }
+    }
+
+    score.truncate(4);
+    let preview = score.excerpt(100.0, 2);
+    std::fs::write("preview.svg", preview.svg())?;
+    Ok(())
+}
 ```
 
-One staff space is the distance between adjacent staff lines. Stand measures from
-the top left. To normalize a point, divide its coordinates by the returned page’s
-width and height. Bars retain every part’s measure IDs in written order. Visible
-notes and rests with IDs carry them in `data-note`.
+### Match the page to the source
 
-Stand balances systems using minimum column widths and rhythmic spacing. It tracks
-ink above and below each staff and reports each system’s vertical bounds in
-`Page.systems`. Use `score.excerpt(width, bars_per_line)` for one untitled image.
+- `Page::bars` contains one `Anchor` per printed bar across all parts. Its rectangle spans the top staff line to the bottom staff line. `system` indexes the line of music on that page, starting at zero.
+- `Anchor::ids` holds the MusicXML measure IDs. If a measure lacks an `id`, Stand uses zero-based part and measure positions, such as `p0m0`, rather than the printed measure number. A collapsed multimeasure rest keeps all its IDs; `count` gives the number of written bars it covers.
+- `Page::systems` gives the top and bottom of each system including markings. For individual shapes, `Item::bounds()` returns `[left, top, right, bottom]`. The SVG exposes note IDs on noteheads, rests, and frets through `data-note`.
 
-Stand draws rhythm below standalone tablature. When notation and tablature share
-a system, the notation carries the rhythm. Percussion uses written positions or
-General MIDI drum keys.
+Coordinates start at the top left of each page and increase rightward and downward. A dense system can exceed the requested dimensions, so use `page.width` and `page.height` when scaling overlays. One staff space equals 8 pixels at the SVG’s default size or 180 units in its `viewBox`.
 
-## Check the output
+## MusicXML support
 
-Run `cargo test` for the fixtures. To check a directory of `.xml` and `.musicxml` files:
+Use uncompressed UTF-8 MusicXML with a `score-partwise` root. Stand matches measures by position, so every part must have the same number of measures in the same order. Extract `.mxl` archives before rendering. Stand draws repeats and endings as written rather than expanding them into playback order.
+
+Stand handles multiple voices and staves, cross-staff beams, clef changes, ties, slurs, lyrics, chord symbols and diagrams, dynamics, percussion, and tablature. TAB notes need a string number, with string 1 at the top. A missing fret appears as `?` rather than an open string.
+
+Stand implements a subset of MusicXML. It ignores some elements and rejects others, including unsupported clefs and note values. Check the rendered score when trying a new exporter.
+
+## Development
+
+Run the same checks as [CI](.github/workflows/ci.yml):
 
 ```sh
-STAND_CORPUS=/path/to/scores cargo test --test corpus -- --ignored --nocapture
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+uv run font.py --check
 ```
 
-The corpus test reports rejected files and checks bar geometry, system separation,
-clipping and text boxes. Inspect the proofs too: these checks miss some collisions
-and cannot judge musical accuracy. Stand relies on explicit beams and estimates
-text widths. Check dense voices, nested spans, guitar effects across systems,
-fractional harmonics and mid-bar clef changes in particular.
-
-## Music symbols
-
-**Stand Alto** covers 86 [SMuFL](https://www.w3.org/2021/03/smufl14/) symbols.
-Stand embeds the outlines each page needs. Rendering requires neither Python
-nor an installed font.
-
-Edit `alto.py` (250 units per staff space, Y up). Use `uv`
-and `rustfmt` to regenerate `src/font.rs` and proof the set:
+For a visual check, `cargo run --locked --example proof -- tests/alto.musicxml` saves the first page as `tests/alto.png`. To check a local directory of `.xml` and `.musicxml` scores for clipping and overlapping labels, run:
 
 ```sh
-uv run font.py --export target/alto  # replaces the OTF, editable UFO, and SMuFL JSON
-cp tests/alto.musicxml target/alto/
-cargo run --example proof -- target/alto/alto.musicxml  # writes alto.png
-cargo test
+STAND_CORPUS=/path/to/scores cargo test --locked --test corpus -- --ignored --nocapture
 ```
 
-Use `uv run font.py --check` to verify the Rust table without writing files.
-
-Keep half and quarter noteheads equally wide. `tests/alto.rs` checks that they
-look distinct on and between staff lines at 6, 8, and 12 pixels per space.
-For spacing changes, compare page counts on the same scores and inspect the
-proofs at playing size.
+The Rust build uses the checked-in [glyph table](src/font.rs). To change Stand Alto, edit [alto.py](alto.py) and run `uv run font.py` to regenerate the table. `uv run font.py --export output/alto` also writes UFO, OpenType, and SMuFL metadata files.
 
 ## License
 
-Stand and the Stand Alto drawings and generated outlines are licensed under the
-[Apache License, Version 2.0](LICENSE).
+[Apache License 2.0](LICENSE) · [NOTICE](NOTICE)
