@@ -2,6 +2,8 @@
 
 Stand converts partwise MusicXML to SVG sheet music. Use the CLI to render a score or the Rust library to highlight bars and track them across page breaks as the score reflows.
 
+![Sheet music rendered by Stand](https://github.com/user-attachments/assets/39aa24f8-d7cd-4c5f-9dc8-258ff435bbdc)
+
 ## Render a score
 
 With stable Rust and Cargo, run from the repository root:
