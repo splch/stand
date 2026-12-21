@@ -39,7 +39,7 @@ cargo run --locked -- --jianpu --excerpt 80 2 < tests/alto.musicxml > output/num
 | `--chords` | One chart of the chord symbols written in all parts. |
 | `--nashville` | The same chart with roots and bass notes numbered from the tonic, even in minor keys. |
 | `--shape-four`, `--shape-seven` | Four or seven notehead shapes by scale degree. Written shapes take precedence. |
-| `--jianpu` | Numbered notation for one melody per staff. In minor keys, `1` is the relative major tonic. |
+| `--jianpu`, `--jianpu-voice N` | Numbered notation for voice N on each pitched staff. Count voices in order of appearance, starting at 1 (default). In minor keys, `1` marks the relative major tonic. |
 | `--chant`, `--mensural` | Four-line square notation or mensural-style noteheads. These previews omit historical rhythms, neumes, and ligatures. |
 
 Use `--large-print` for larger symbols, heavier lines, and bold labels. On pitched staves, `--colors` assigns each note letter a color and `--names` prints note names below the staff.
@@ -73,7 +73,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-To switch views without reparsing, pass a reference to `LayoutOptions` as the third argument to `layout_with` or `excerpt_with`. For numbered notation, set `mode` to `NotationMode::Jianpu`.
+Pass `&LayoutOptions` to `layout_with` or `excerpt_with` to switch views without reparsing. In Rust, `NotationMode::Jianpu` uses a zero-based `jianpu_voice` index. Staves without that voice show no digits.
 
 ### Match the page to the source
 
@@ -86,13 +86,18 @@ Coordinates start at the top left of each page and increase rightward and downwa
 
 ## MusicXML support
 
-Extract `.mxl` archives first. Stand reads uncompressed UTF-8 MusicXML with a `score-partwise` root. It matches measures by position, so all parts must have the same number of measures in the same order. Stand draws repeats and endings as written, not in playback order.
+Stand reads uncompressed UTF-8 `score-partwise` files. Extract `.mxl` archives first. Parts must have the same measures in the same order. Stand draws repeats and endings as written.
 
-Stand handles multiple voices and staves, cross-staff beams, clef changes, ties, slurs, lyrics, chord symbols and diagrams, dynamics, percussion, and tablature. TAB notes need a string number, with string 1 at the top. A missing fret appears as `?` rather than an open string.
+| Feature | Support and limits |
+| --- | --- |
+| Staves | Multiple voices, one to five lines, cross-staff beams, clef changes, ties, lyrics, dynamics, chord symbols and diagrams, and percussion. |
+| Rhythm | Maxima through 1024th notes and rests. Tempo marks support dotted beats, rates, and beat-to-beat changes. Stand skips complex `metronome-note` groups. |
+| Pitch | Shape notes, quarter tones in notes and key signatures, sori, koron, and figured bass. Stand ignores figured-bass extensions and octave restrictions in key signatures. |
+| Phrasing | Stand pairs slurs and straight glissandi by number within each staff and ignores curve control points. Arpeggios span one chord and tremolo strokes cross one stem. |
+| TAB | Each note needs a string number, starting at 1 on the top line. A missing fret prints as `?`. |
+| Symbols in text | Stand uses Alto outlines or text equivalents such as `Ped.` and percussion names. Unknown private-use characters depend on the viewer’s fonts. |
 
-Stand reads staves with one to five lines, shape notes, figured bass, and explicit sori and koron signs. Notes and key signatures can include quarter tones. Stand ignores figured-bass extension lines and octave restrictions in key signatures.
-
-Stand ignores some MusicXML elements and rejects others, including unsupported clefs and note values. Check the output when you switch exporters.
+Stand rejects malformed XML, scores over three million XML nodes, unsupported clefs, and invalid pitch octaves. It places rests automatically if their display positions are invalid.
 
 ## Development
 
@@ -105,7 +110,9 @@ cargo test --locked
 uv run font.py --check
 ```
 
-Run `cargo run --locked --example proof -- tests/alto.musicxml` to save the first page as `tests/alto.png` for review. The corpus test checks local `.xml` and `.musicxml` scores for clipping and overlapping labels.
+Run `cargo run --locked --example proof -- tests/alto.musicxml` to save the first page as `tests/alto.png`.
+
+The corpus test checks page bounds, estimated text overlaps, and two-bar previews for local `.xml` and `.musicxml` files. By default, every file must parse. To expect specific rejections, set `STAND_EXPECT_REJECTS` to the exact list of filenames without extensions, separated by spaces.
 
 ```sh
 STAND_CORPUS=/path/to/scores cargo test --locked --test corpus -- --ignored --nocapture

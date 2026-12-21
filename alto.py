@@ -119,3 +119,40 @@ GLYPHS = [
     (0xECA5, "metNoteQuarterUp", 293, "M293 51C293 -39 185 -127 95 -127C38 -127 0 -99 0 -51C0 39 108 127 198 127C221 127 243 122 258 113V836H293Z", None),
     (0xECA7, "metNote8thUp", 499, "M297 50C297 -38 185 -126 89 -126C34 -126 0 -99 0 -50C0 38 104 126 200 126C225 126 247 122 263 112V846H297C318 670 499 603 499 379C499 308 484 246 456 188L422 202C445 264 454 314 454 369C454 489 373 575 297 616Z", None),
 ]
+
+# Extend the flag and rest patterns to seven and eight strokes.
+for levels, value in [(7, 512), (8, 1024)]:
+    for down, direction in enumerate(["Up", "Down"]):
+        sign = 1 if down else -1
+        y = (2 - levels) * 195 * sign
+        path = f"M0 {y}h32c23 {102 * sign} 248 {144 * sign} 177 {390 * sign}"
+        path += f"c38 {61 * sign} 38 {134 * sign} 0 {195 * sign}" * (levels - 2)
+        path += f"c50 {87 * sign} 32 {193 * sign} -16 {295 * sign}l-34 {-12 * sign}c80 {-211 * sign} -56 {-258 * sign} -159 {-309 * sign}Z"
+        for i in range(levels - 1):
+            path += f"M32 {y + (160 + i * 195) * sign}v{32 * sign}q26 {92 * sign} 146 {164 * sign}q63 {-119 * sign} -146 {-196 * sign}Z"
+        GLYPHS.append((0xE240 + 2 * (levels - 1) + down, f"flag{value}th{direction}", 238, path, None))
+    x, y = 172 + 60 * levels, 190 + 250 * ((levels - 1) // 2)
+    path = f"M{x} {y}l39 -10 -{60 * levels + 34} -{250 * levels + 141}h-41Z"
+    for i in range(levels):
+        path += f"M{x - 60 * i} {y - 250 * i}c-28 -56 -48 -66 -83 -71 6 110 -144 118 -144 12 0 -126 136 -96 218 -22Z"
+    GLYPHS.append((0xE4E5 + levels, f"rest{value}th", x + 39, path, None))
+
+outlines = {code: path for code, _, _, path, _ in GLYPHS}
+flat = outlines[0xE260]
+GLYPHS += [
+    (0xE08C, "timeSigPlus", 353, "M36 -25V25H151V140H202V25H317V-25H202V-140H151V-25Z", None),
+    (0xE4E0, "restMaxima", 375, "M0 -250V250H140V-250ZM235 -250V250H375V-250Z", None),
+    (0xE4E1, "restLonga", 140, "M0 -250V250H140V-250Z", None),
+    (0xE95C, "mensuralWhiteMaxima", 780, "M0 -126V126H780V-600H747V-126ZM33 -62H747V62H33Z", None),
+    (0xE95D, "mensuralWhiteLonga", 420, "M0 -126V126H420V-600H387V-126ZM33 -62H387V62H33Z", None),
+    (0xE270, "accidentalQuarterToneFlatArrowUp", 208, flat + "M-66 340L19 510L104 340L19 390Z", None),
+    (0xE271, "accidentalThreeQuarterTonesFlatArrowDown", 208, flat + "M0 -120V-273L-66 -235L19 -405L104 -235L38 -273V-120Z", None),
+    (0x266B, "beamedEighthNotes", 820, outlines[0xE0A4] + "M260 30V716L820 816V150H787V700L293 612V30ZM820 150C820 62 721 -27 610 -27C558 -27 527 1 527 50C527 138 626 227 737 227C789 227 820 199 820 150Z", None),
+    (0xE22E, "tremoloDivisiDots2", 290, "M5 0a55 55 0 1 0 110 0a55 55 0 1 0 -110 0M175 0a55 55 0 1 0 110 0a55 55 0 1 0 -110 0", None),
+    (0xE560, "graceNoteAcciaccaturaStemUp", 499, outlines[0xECA7] + "M90 200L445 510L467 485L112 175Z", None),
+    (0xE561, "graceNoteAcciaccaturaStemDown", 293, outlines[0xE0A4] + "M0 -10V-836H32C58 -640 303 -420 192 -215L157 -226C230 -409 90 -536 32 -570V-10ZM8 -435L278 -242L296 -272L26 -463Z", None),
+    (0xE63C, "arpeggiato", 125, "M32 125C-80 27 130 -17 32 -125H82C194 -27 -16 17 82 125Z", None),
+    (0xECB7, "metAugmentationDot", 135, "M22 55a45 45 0 1 0 90 0a45 45 0 1 0 -90 0", None),
+    (0xE551, "lyricsElision", 400, "M0 0Q200 -135 400 0Q200 -205 0 0Z", None),
+    (0xE564, "graceNoteSlashStemUp", 320, "M0 -90L304 134L320 110L16 -114Z", None),
+]

@@ -179,3 +179,58 @@ fn excerpt_starts_a_line_at_each_key_change() {
         [0, 0, 1]
     );
 }
+
+#[test]
+fn jianpu_selects_one_named_voice_per_staff() {
+    let upper = NOTE.replace("<type>", "<voice>lead</voice><type>");
+    let lower = upper.replace("lead", "bass").replace(">D<", ">E<");
+    let music = score(&format!(
+        "{upper}<backup><duration>1</duration></backup>{lower}"
+    ));
+    for (jianpu_voice, digit) in [(0, "2"), (1, "3")] {
+        let options = LayoutOptions {
+            mode: Jianpu,
+            jianpu_voice,
+            ..Default::default()
+        };
+        let page = music.excerpt_with(50., 1, &options);
+        let mut digits = page.items.iter().filter_map(|item| match &item.shape {
+            Shape::Digit { text, .. } => Some(text.as_str()),
+            _ => None,
+        });
+        assert_eq!(digits.next(), Some(digit));
+        assert_eq!(digits.next(), None);
+    }
+}
+
+#[test]
+fn large_print_wraps_part_names_before_the_staff() {
+    let name = "Violin, J.S.Bach Violin Concert II E major BWV1042 1. Allegro.";
+    let xml = format!(
+        r#"<score-partwise>
+        <part-list><score-part id="P"><part-name>{name}</part-name></score-part></part-list>
+        <part id="P"><measure>{NOTE}</measure></part>
+        <part id="Q"><measure>{NOTE}</measure></part>
+    </score-partwise>"#
+    );
+    let options = LayoutOptions {
+        large_print: true,
+        ..Default::default()
+    };
+    let p = Score::parse(&xml).unwrap().excerpt_with(72., 1, &options);
+    let mut lines = vec![];
+    for i in &p.items {
+        if let Shape::Text {
+            role: "label",
+            text,
+            ..
+        } = &i.shape
+        {
+            let [l, _, r, _] = i.bounds();
+            assert!(l > 0. && r < p.bars[0].x);
+            lines.push(text.as_str());
+        }
+    }
+    assert!(lines.len() > 1);
+    assert_eq!(lines.join(" "), name);
+}

@@ -104,7 +104,8 @@ impl Item {
                     ][usize::from(*i) % 7];
                     write!(svg, r#" fill="{fill}""#)?;
                 }
-                if matches!(code, 0xe0a0..=0xe100|0xe1b0..=0xe1bf|0xe93c|0xe93d|0xe990) {
+                if matches!(code, 0xe0a0..=0xe100 | 0xe1b0..=0xe1bf | 0xe93c..=0xe93d | 0xe95c..=0xe95d | 0xe990)
+                {
                     svg.push_str(r#" class="notehead""#);
                 }
                 if !id.is_empty() {

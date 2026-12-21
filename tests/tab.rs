@@ -94,3 +94,33 @@ fn drum_positions_and_similes_are_written_not_expanded() {
             .any(|i| matches!(i.shape, Shape::Glyph { code: 0xe500, .. }))
     );
 }
+
+#[test]
+fn octave_shifts_do_not_change_strings_and_frets_have_room() {
+    let note = |voice, fret| {
+        format!(
+            "<note><duration>1</duration><voice>{voice}</voice>
+        <notations><technical><string>2</string><fret>{fret}</fret></technical></notations></note>"
+        )
+    };
+    let xml = format!(
+        r#"<score-partwise><part><measure>
+        <attributes><clef><sign>TAB</sign></clef></attributes>
+        <direction><direction-type><octave-shift type="down"/></direction-type></direction>
+        {}<backup><duration>1</duration></backup>{}
+    </measure></part></score-partwise>"#,
+        note(1, 10),
+        note(2, 13)
+    );
+    let p = Score::parse(&xml).unwrap().excerpt(58., 1);
+    let frets: Vec<_> = p
+        .items
+        .iter()
+        .filter(|i| matches!(i.shape, Shape::Fret { .. }))
+        .collect();
+    assert_eq!(frets.len(), 2);
+    assert_eq!(frets[0].y, frets[1].y);
+    assert!((frets[0].y - p.bars[0].y - p.bars[0].height / 5.).abs() < 0.001);
+    let [a, b] = [frets[0].bounds(), frets[1].bounds()];
+    assert!(a[2] < b[0] || b[2] < a[0]);
+}

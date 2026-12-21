@@ -4,23 +4,21 @@ use std::collections::BTreeMap;
 pub(super) const ACCIDENTAL_GAP: f32 = 0.24;
 pub(super) const LEDGER_EXTENSION: f32 = 0.25;
 
+pub(super) fn head(value: i8) -> u16 {
+    match value {
+        -3 => 0xe95c,
+        -2 => 0xe95d,
+        -1 => 0xe0a0,
+        v => 0xe0a2 + v.min(2) as u16,
+    }
+}
+
 impl Note {
     pub(super) fn scale(&self) -> f32 {
         if self.grace { 0.65 } else { 1. }
     }
-    pub(super) fn head(&self) -> u16 {
-        if self.breve {
-            0xe0a0
-        } else {
-            0xe0a2 + self.value.min(2)
-        }
-    }
     pub(super) fn rest(&self) -> u16 {
-        if self.breve {
-            0xe4e2
-        } else {
-            0xe4e3 + self.value
-        }
+        0xe4e0 + (self.value + 3) as u16
     }
     // Grace notes at the same beat occupy separate horizontal slots.
     fn cluster_key(&self) -> (usize, u32, i32) {
@@ -35,8 +33,18 @@ impl Note {
                 .is_some_and(|(a, b)| a.y + b.y > height)
         })
     }
+    pub(super) fn left_extent(&self) -> f32 {
+        let half = font::glyph(head(self.value)).0 * self.scale() / 2.;
+        self.heads
+            .iter()
+            .map(|h| (-h.accidental_x).max(half - h.dx))
+            .fold(half, f32::max)
+    }
+    pub(super) fn has_stem(&self) -> bool {
+        !self.stemless && self.value > 0 && !self.heads.is_empty()
+    }
     pub(super) fn flag(&self, up: bool) -> u16 {
-        0xe240 + 2 * (self.value - 3) + u16::from(!up)
+        0xe240 + 2 * (self.value - 3) as u16 + u16::from(!up)
     }
 }
 
@@ -117,9 +125,11 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
             n.dx = *shift;
         }
         let mut columns = BTreeMap::new();
+        let mut frets = BTreeMap::new();
         for n in &mut b.notes {
             let vs = &voices[&n.staff];
             if vs.len() > 1 {
+                n.polyphonic = true;
                 n.stem.get_or_insert(vs.first() == Some(&n.voice));
             }
             let cluster = columns
@@ -134,9 +144,18 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
                 n.heads.reverse();
             }
             let scale = n.scale();
-            let half = font::glyph(n.head()).0 * scale / 2.;
+            let half = font::glyph(head(n.value)).0 * scale / 2.;
             let step = (stem_x(true) - stem_x(false)) * scale;
             for h in &mut n.heads {
+                if let Some(label) = &h.fret {
+                    let half = tab::half_width(label);
+                    let right = frets
+                        .entry((n.staff, n.time, (h.y / tab::GAP).round() as u8))
+                        .or_insert(f32::NEG_INFINITY);
+                    h.dx = (*right + 0.2 + half - n.dx).max(0.);
+                    *right = n.dx + h.dx + half;
+                    continue;
+                }
                 while cluster
                     .heads
                     .iter()
@@ -184,16 +203,17 @@ impl Bar {
             let (l, r, _) = cols.entry(n.time).or_insert((minimum, minimum, 0.));
             let staff = self.staves[n.staff];
             if staff.mode == NotationMode::Jianpu {
-                *l = l.max(1.6);
+                *l = l.max(1.8 - n.dx);
                 let (dashes, dots) = views::extensions(n);
-                *r = r.max(1.6 + dots as f32 * 0.55 + dashes as f32 * 1.6);
+                *r = r.max(1.8 + dots as f32 * 0.55 + dashes as f32 * 1.6);
             }
             let scale = n.scale();
             let rest = n.heads.is_empty();
-            let half = font::glyph(if rest { n.rest() } else { n.head() }).0 * scale / 2.;
+            let half = font::glyph(if rest { n.rest() } else { head(n.value) }).0 * scale / 2.;
             if rest {
-                *l = l.max(half + 0.3);
-                *r = r.max(half + 0.3 + n.dots as f32 * 0.55);
+                let room = half + if n.polyphonic { 1. } else { 0.3 };
+                *l = l.max(room);
+                *r = r.max(room + n.dots as f32 * 0.55);
             }
             for h in &n.heads {
                 if let Some(f) = &h.fret {
@@ -209,9 +229,17 @@ impl Bar {
                 *l = l.max(margin - n.dx - h.accidental_x.min(h.dx - half));
                 *r = r.max(margin + half + n.dx + h.dx + n.dots as f32 * 0.55);
             }
-            if !rest && n.value >= 3 && n.beam.is_empty() && !n.grace && staff.strings == 0 {
+            if n.has_stem()
+                && n.value >= 3
+                && n.beams[0] == Beam::None
+                && !n.grace
+                && staff.strings == 0
+            {
                 let up = n.stem_up(staff.height());
                 *r = r.max(stem_x(up) - font::STEM / 2. + font::glyph(n.flag(up)).2[2] + 0.32);
+            }
+            if n.arpeggio.is_some() {
+                *l = l.max(n.left_extent() - n.dx + 1.35);
             }
             // Wide marks need clearance on both sides of the beat.
             for &code in &n.marks {
@@ -228,14 +256,7 @@ impl Bar {
         for m in &self.marks {
             if matches!(
                 m.kind.as_str(),
-                "harmony"
-                    | "implied"
-                    | "words"
-                    | "rehearsal"
-                    | "effect"
-                    | "figures"
-                    | "wind"
-                    | "name"
+                "harmony" | "implied" | "effect" | "figures" | "wind" | "name"
             ) && (m.time < self.duration || chart || m.kind == "figures")
             {
                 let size = if chart {
@@ -247,11 +268,14 @@ impl Bar {
                 };
                 let w = m.width(size) / 2. + 0.3;
                 let c = cols.entry(m.time).or_default();
-                c.0 = c.0.max(w);
-                c.1 = c.1.max(w);
+                c.0 = c.0.max(w - m.dx);
+                c.1 = c.1.max(w + m.dx);
             }
         }
-        for &(_, t, _) in &self.clefs {
+        for &(_, t, c) in &self.clefs {
+            if c.hide_clef {
+                continue;
+            }
             cols.entry(t).or_default().2 = 3.;
         }
         let mut min = 0.5 + self.meter_width() + if self.repeat { 2. } else { 0. };
@@ -288,15 +312,10 @@ impl Bar {
         }
     }
     pub fn meter_width(&self) -> f32 {
-        let width = match self.meter {
-            None => return 0.,
-            Some(Meter::Numbers(beats, unit)) => {
-                let digits = beats.max(unit).max(1).ilog10() + 1;
-                digits as f32 * font::glyph(0xe080).0
-            }
-            Some(Meter::Symbol(code)) => font::glyph(code).0,
-        };
-        width + 0.94
+        self.meters
+            .iter()
+            .map(|(_, m)| m.place(|_, _, _| {}) + 0.94)
+            .fold(0., f32::max)
     }
     pub fn prefix(&self) -> f32 {
         self.staves
@@ -304,6 +323,28 @@ impl Bar {
             .map(|s| s.prefix(|_, _, _| {}))
             .fold(0., f32::max)
     }
+}
+
+pub fn wrap(s: &str, size: f32, room: f32) -> Vec<String> {
+    let mut lines = vec![];
+    for paragraph in s.lines() {
+        let mut line = String::new();
+        for word in paragraph.split_whitespace() {
+            if !line.is_empty()
+                && text_width(&line, size) + text_width(word, size) + size * 0.4 > room
+            {
+                lines.push(std::mem::take(&mut line));
+            }
+            if !line.is_empty() {
+                line.push(' ');
+            }
+            line.push_str(word);
+        }
+        if !line.is_empty() {
+            lines.push(line);
+        }
+    }
+    lines
 }
 
 pub fn text_width(s: &str, size: f32) -> f32 {

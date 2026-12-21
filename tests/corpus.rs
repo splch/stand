@@ -1,11 +1,16 @@
-//! Run on a local directory of uncompressed scores with STAND_CORPUS=... cargo test --test corpus -- --ignored --nocapture.
+//! Set STAND_CORPUS to a directory of uncompressed MusicXML scores.
 use stand_engraver::{Score, Shape};
-use std::{collections::BTreeMap, env, fs};
+use std::{collections::BTreeSet, env, fs};
 
 #[test]
 #[ignore = "needs local MusicXML"]
 fn corpus() {
-    let mut errors = BTreeMap::new();
+    let expected: BTreeSet<_> = env::var("STAND_EXPECT_REJECTS")
+        .unwrap_or_default()
+        .split_whitespace()
+        .map(str::to_owned)
+        .collect();
+    let mut rejected = BTreeSet::new();
     let (mut scores, mut count, mut overlaps, mut clipped) = (0, 0, 0, 0);
     for entry in fs::read_dir(env::var_os("STAND_CORPUS").unwrap()).unwrap() {
         let file = entry.unwrap().path();
@@ -16,15 +21,21 @@ fn corpus() {
             continue;
         }
         let xml = fs::read_to_string(&file).unwrap();
-        let music = match Score::parse(&xml) {
+        let mut music = match Score::parse(&xml) {
             Ok(s) => s,
             Err(e) => {
-                *errors.entry(e).or_insert(0) += 1;
+                eprintln!("{file:?}: rejected: {e}");
+                rejected.insert(file.file_stem().unwrap().to_string_lossy().into_owned());
                 continue;
             }
         };
         scores += 1;
         let pages = music.layout(100., 140.);
+        music.truncate(2);
+        let preview = music.excerpt(50., 2);
+        assert!((1..=2).contains(&preview.bars.len()), "{file:?}");
+        roxmltree::Document::parse(&preview.svg())
+            .unwrap_or_else(|e| panic!("{file:?}: invalid preview SVG: {e}"));
         for page in pages {
             count += 1;
             assert!(!page.bars.is_empty());
@@ -45,7 +56,10 @@ fn corpus() {
                     }
                     clipped += 1;
                 }
-                if matches!(item.shape, Shape::Text { .. }) {
+                if matches!(
+                    item.shape,
+                    Shape::Text { .. } | Shape::Fret { .. } | Shape::Digit { .. }
+                ) {
                     if labels
                         .iter()
                         .any(|&[a, b, c, d]| x < c && y < d && u > a && v > b)
@@ -61,8 +75,10 @@ fn corpus() {
         }
     }
     println!(
-        "{scores} scores, {count} pages; rejected: {errors:?}; {clipped} clipped items, {overlaps} overlapping text boxes"
+        "{scores} scores and previews, {count} pages; {} rejected; {clipped} clipped items, {overlaps} overlapping text boxes",
+        rejected.len()
     );
     assert!(scores > 0);
+    assert_eq!(rejected, expected);
     assert_eq!((clipped, overlaps), (0, 0));
 }

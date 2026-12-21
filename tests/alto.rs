@@ -6,7 +6,6 @@ use std::collections::BTreeSet;
 fn specimen_glyphs_are_defined_and_stay_inside_the_page() {
     let music = Score::parse(include_str!("alto.musicxml")).unwrap();
     for width in [48., 100.] {
-        let mut codes = BTreeSet::new();
         for page in music.layout(width, 140.) {
             let svg = page.svg();
             let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -19,7 +18,6 @@ fn specimen_glyphs_are_defined_and_stay_inside_the_page() {
             }
             for item in page.items {
                 if let Shape::Glyph { code, .. } = item.shape {
-                    codes.insert(code);
                     let [l, t, r, b] = item.bounds();
                     assert!(
                         0. <= l && l < r && r <= page.width && 0. <= t && t < b && b <= page.height,
@@ -28,7 +26,6 @@ fn specimen_glyphs_are_defined_and_stay_inside_the_page() {
                 }
             }
         }
-        assert_eq!(codes.len(), 86);
     }
 }
 

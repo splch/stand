@@ -2,7 +2,164 @@ use super::{musicxml::text, spacing::text_width, *};
 use roxmltree::Node;
 use std::collections::BTreeMap;
 
+// Strip escaped font tags and expand signs with no Alto glyph.
+fn plain(s: &str) -> String {
+    let mut words = String::with_capacity(s.len());
+    let mut chars = s.chars();
+    while let Some(c) = chars.next() {
+        if c == '<'
+            && let Some((tag, tail)) = chars.as_str().split_once('>')
+            && matches!(tag.split_whitespace().next(), Some("font" | "/font"))
+        {
+            chars = tail.chars();
+            continue;
+        }
+        words.push_str(match c as u32 {
+            0xe040 => "|:",
+            0xe041 => ":|",
+            0xe094 => "(",
+            0xe095 => ")",
+            0xe201 => "┌",
+            0xe203 => "┐",
+            0xe51c => "8vb",
+            0xe52b => "pp",
+            0xe52c => "mp",
+            0xe52d => "mf",
+            0xe650 => "Ped.",
+            0xe655 => "*",
+            0xe66e => "R.H.",
+            0xe6ae => "Crotales",
+            0xe6d0 => "Timpani",
+            0xe6d1 => "Snare drum",
+            0xe6d2 => "Snare drum (snares off)",
+            0xe6db => "Tambourine",
+            0xe6f2 => "Claves",
+            0xe6f8 => "Castanets",
+            0xe700 => "Triangle",
+            0xe720 => "Crash cymbals",
+            0xe871 => "ø",
+            0xea5c => "6+",
+            0xea6c => "+",
+            0xeb60 => "↑",
+            0xeb61 | 0xeb71 => "↗",
+            0xeb62 => "→",
+            0xeb64 => "↓",
+            0xeb73 => "↘",
+            _ => {
+                words.push(c);
+                continue;
+            }
+        });
+    }
+    words
+}
+
+fn beat(value: i8) -> u16 {
+    if value <= 0 {
+        spacing::head(value)
+    } else {
+        0xeca1 + 2 * value as u16
+    }
+}
+
+fn tempo(e: Node) -> String {
+    let mut s = String::new();
+    for c in e.children().filter(Node::is_element) {
+        match c.tag_name().name() {
+            "beat-unit" => {
+                if !s.is_empty() {
+                    s.push_str(" = ");
+                }
+                let unit = c.text().unwrap_or("").trim();
+                if let Some(v) = musicxml::value(unit) {
+                    s.push(char::from_u32(beat(v).into()).unwrap());
+                } else {
+                    s.push_str(unit);
+                }
+            }
+            "beat-unit-dot" => s.push('𝅭'),
+            "per-minute" => {
+                s.push_str(" = ");
+                s.push_str(c.text().unwrap_or(""));
+            }
+            _ => (),
+        }
+    }
+    s
+}
+
+fn symbol(c: char) -> Option<u16> {
+    Some(match c {
+        '𝄋' | '\u{e04a}' => 0xe047,
+        '𝄌' => 0xe048,
+        '𝄎' => 0xe500,
+        '𝄏' => 0xe501,
+        '𝄐' => 0xe4c0,
+        '𝄑' => 0xe4c1,
+        '𝄞' => 0xe050,
+        '𝄪' => 0xe263,
+        '𝄫' => 0xe264,
+        '♩' | '\u{e1f1}' => 0xeca5,
+        '♪' => 0xeca7,
+        '♫' => 0x266b,
+        '𝅜'..='𝅘𝅥𝅲' => beat((c as i32 - '𝅝' as i32) as i8),
+        '𝅭' => 0xecb7,
+        '\u{e0a1}' => 0xe0a0,
+        '\u{eca2}' | '\u{eba7}' => 0xe0a2,
+        '\u{e550}'..='\u{e552}' | '\u{e8e2}' | '\u{ed21}' => 0xe551,
+        // Tuplets and figured bass share the time signature digits.
+        '\u{e880}'..='\u{e889}' => 0xe080 + (c as u16 - 0xe880),
+        '\u{ea50}'..='\u{ea52}' => 0xe080 + (c as u16 - 0xea50),
+        '\u{ea54}' => 0xe083,
+        '\u{ea55}' => 0xe084,
+        '\u{ea57}' => 0xe085,
+        '\u{ea5b}' => 0xe086,
+        '\u{ea5d}' => 0xe087,
+        '\u{ea64}' => 0xe260,
+        '\u{ea65}' => 0xe261,
+        '\u{ea66}' | '\u{ed62}' | '\u{ed36}' => 0xe262,
+        '\u{e000}'..='\u{f8ff}' if font::lookup(c as u16).is_some() => c as u16,
+        _ => return None,
+    })
+}
+
+enum Run<'a> {
+    Words(&'a str),
+    Sign(u16, f32),
+}
+
+// Use the same advances for measuring and drawing mixed text.
+fn runs(s: &str, size: f32, mut draw: impl FnMut(f32, Run)) -> f32 {
+    let mut x = 0.;
+    let mut start = 0;
+    for (i, c) in s.char_indices() {
+        let Some(code) = symbol(c) else { continue };
+        let words = &s[start..i];
+        let width = text_width(words, size);
+        draw(x + width / 2., Run::Words(words));
+        x += width;
+        let scale = size * 0.39;
+        draw(x, Run::Sign(code, scale));
+        x += (font::glyph(code).0 + 0.25) * scale;
+        start = i + c.len_utf8();
+    }
+    let width = text_width(&s[start..], size);
+    draw(x + width / 2., Run::Words(&s[start..]));
+    x + width
+}
+
 impl Mark {
+    pub(super) fn new(staff: usize, time: u32, kind: &str, text: String, below: bool) -> Self {
+        Self {
+            staff,
+            time,
+            kind: kind.into(),
+            text,
+            below,
+            dx: 0.,
+            nashville: None,
+        }
+    }
     pub fn width(&self, size: f32) -> f32 {
         self.text
             .lines()
@@ -84,16 +241,8 @@ pub fn read(
     octave: &mut f32,
     frames: &mut Vec<(String, Vec<i16>)>,
 ) {
-    let mut add = |kind: &str, s: String, below| {
-        b.marks.push(Mark {
-            staff,
-            time,
-            kind: kind.into(),
-            text: s,
-            nashville: None,
-            below,
-        })
-    };
+    let mut add =
+        |kind: &str, s: String, below| b.marks.push(Mark::new(staff, time, kind, s, below));
     if n.has_tag_name("figured-bass") {
         let sign = |s| match s {
             "sharp" => "♯",
@@ -144,6 +293,7 @@ pub fn read(
             .map(str::to_owned);
         let implied = n.attribute("type") == Some("implied");
         b.marks.push(Mark {
+            dx: 0.,
             staff,
             time,
             kind: if implied { "implied" } else { "harmony" }.into(),
@@ -154,6 +304,7 @@ pub fn read(
         });
         return;
     }
+    let mut words = String::new();
     for e in n
         .children()
         .filter(|e| e.has_tag_name("direction-type"))
@@ -167,27 +318,23 @@ pub fn read(
                 p == "below"
             });
         let s = match kind {
-            "words" | "rehearsal" => e.text().unwrap_or("").to_string(),
+            "words" => {
+                words.push_str(e.text().unwrap_or(""));
+                continue;
+            }
+            "rehearsal" => plain(e.text().unwrap_or("")),
             "coda" | "segno" => String::new(),
-            "metronome" => format!(
-                "{}{} = {}",
-                match text(e, "beat-unit") {
-                    "half" => "𝅗𝅥",
-                    "eighth" => "♪",
-                    _ => "♩",
-                },
-                if e.descendants().any(|d| d.has_tag_name("beat-unit-dot")) {
-                    "·"
-                } else {
-                    ""
-                },
-                text(e, "per-minute")
-            ),
-            "dynamics" => e
-                .first_element_child()
-                .map(|c| c.tag_name().name())
-                .unwrap_or("")
-                .to_string(),
+            "metronome" => tempo(e),
+            "dynamics" => {
+                let Some(d) = e.first_element_child() else {
+                    continue;
+                };
+                if d.has_tag_name("other-dynamics") {
+                    add("words", plain(d.text().unwrap_or("")), below);
+                    continue;
+                }
+                d.tag_name().name().into()
+            }
             "wedge" | "pedal" => ty.into(),
             "octave-shift" => {
                 let oct = if e.attribute("size") == Some("15") {
@@ -213,6 +360,13 @@ pub fn read(
             _ => continue,
         };
         add(kind, s, below);
+    }
+    if !words.is_empty() {
+        add(
+            "words",
+            plain(&words),
+            n.attribute("placement") == Some("below"),
+        );
     }
 }
 
@@ -254,6 +408,30 @@ fn dynamic_glyph(c: char) -> Option<(u16, f32)> {
 
 pub type Lines = BTreeMap<String, (String, bool, f32)>;
 impl Page {
+    pub(super) fn caption(&mut self, x: f32, y: f32, text: &str, size: f32, role: &'static str) {
+        let size = if self.large_print && !matches!(role, "label" | "") {
+            size.max(1.85)
+        } else {
+            size
+        };
+        if text.chars().any(|c| symbol(c).is_some()) {
+            let w = runs(text, size, |_, _| {});
+            self.inline(x - w / 2., y, text, size, role);
+        } else {
+            self.text(x, y, text, size, role);
+        }
+    }
+
+    fn inline(&mut self, x: f32, y: f32, s: &str, size: f32, role: &'static str) {
+        runs(s, size, |offset, run| match run {
+            Run::Words(words) => self.text(x + offset, y, words, size, role),
+            Run::Sign(code, scale) => {
+                let baseline = if code < 0xeca0 { y - scale } else { y };
+                self.glyph(x + offset, baseline, code, scale, "");
+            }
+        });
+    }
+
     pub(super) fn directions(
         &mut self,
         sky: &mut Sky,
@@ -330,14 +508,25 @@ impl Page {
                     0.8,
                     "",
                 ),
-                "metronome" => {
-                    let code = match s.chars().next() {
-                        Some('𝅗𝅥') => 0xeca3,
-                        Some('♪') => 0xeca7,
-                        _ => 0xeca5,
+                "words" | "metronome" | "rehearsal" => {
+                    let size = if self.large_print { 1.85 } else { 1.7 };
+                    let room = (right - left).max(1.);
+                    let lines = spacing::wrap(s, size, room);
+                    let step = size * 1.8;
+                    let mut y = if below {
+                        y + size
+                    } else {
+                        y - lines.len().saturating_sub(1) as f32 * step
                     };
-                    self.glyph(x - w / 2., y, code, 0.65, "");
-                    self.label(x + 0.5, y, &s.chars().skip(1).collect::<String>(), 1.6);
+                    for line in lines {
+                        let width = runs(&line, size, |_, _| {});
+                        let scale = (room / width).min(1.);
+                        let start = (cx - width * scale / 2.)
+                            .min(right - width * scale)
+                            .max(left);
+                        self.inline(start, y, &line, size * scale, "");
+                        y += step;
+                    }
                 }
                 "dynamics" if dynamic_width.is_some() => {
                     let mut a = x - w / 2.;

@@ -27,6 +27,8 @@ pub enum Wind {
 #[derive(Clone, Copy, Default)]
 pub struct LayoutOptions {
     pub mode: NotationMode,
+    /// Zero-based voice per pitched staff, in order of first appearance.
+    pub jianpu_voice: usize,
     /// Use 12 pixels per staff space instead of 8 and reflow to fit the page.
     pub large_print: bool,
     /// Color pitched noteheads by letter name.
@@ -48,6 +50,11 @@ pub(super) fn pitch_name(step: usize, alter: i8) -> String {
 }
 
 impl Pitch {
+    // Diatonic steps from C0.
+    pub(super) fn position(self) -> i16 {
+        i16::from(self.octave) * 7 + self.step as i16
+    }
+
     fn wind(self, instrument: Wind) -> Option<String> {
         if self.alter % 2 != 0 {
             return None;
@@ -96,7 +103,7 @@ impl Pitch {
     }
 }
 
-pub(super) fn shape(name: &str, value: u16) -> Option<u16> {
+pub(super) fn shape(name: &str, value: i8) -> Option<u16> {
     let i = ["so", "la", "fa", "fa up", "mi", "do", "re", "ti"]
         .iter()
         .position(|&v| v == name)?;
@@ -154,11 +161,7 @@ fn accidental_text(a: i8) -> &'static str {
 
 // Show complete extra beats as dashes, and fractional beats as dots.
 pub(super) fn extensions(n: &Note) -> (usize, usize) {
-    let power = if n.breve {
-        3
-    } else {
-        2usize.saturating_sub(n.value as usize)
-    };
+    let power = (2 - n.value).max(0) as usize;
     let beats = 1 << power;
     (
         2 * beats - (beats >> n.dots.min(power)) - 1,
@@ -197,12 +200,12 @@ impl Page {
                     if octave > 0 {
                         y - offset
                     } else {
-                        y + offset + f32::from(n.value.saturating_sub(2)) * 0.4
+                        y + offset + f32::from((n.value - 2).max(0)) * 0.4
                     },
                     Shape::Dot,
                 );
             }
-            let key = (n.voice, Some(i16::from(p.octave) * 7 + p.step as i16));
+            let key = Curve::Tie(n.voice, p.position(), h.tie_number);
             let top = y - 1.25 - f32::from(octave.max(0)) * 0.5;
             if h.tie.1
                 && let Some((start, from, rise)) = carry.arcs.remove(&key)
@@ -214,10 +217,10 @@ impl Page {
             }
             y -= 2.8 + f32::from(octave.unsigned_abs()) * 0.5;
         }
-        for k in 0..n.value.saturating_sub(2) {
+        for k in 0..(n.value - 2).max(0) {
             self.line(x - 0.7, 3. + f32::from(k) * 0.4, 1.4, 0., 0.13);
         }
-        self.label(x, y + 1., &n.tuplet, 1.3);
+        self.label(x, y.min(-0.8) + 1., &n.tuplet, 1.3);
         let (dashes, dots) = extensions(n);
         for k in 0..dots {
             self.put(x + 1. + k as f32 * 0.55, 2., Shape::Dot);
@@ -273,6 +276,22 @@ impl Score {
             });
         }
         let mut score = self.clone();
+        if opt.mode == Jianpu {
+            let mut voices = vec![Vec::new(); score.names.len()];
+            for b in &mut score.bars {
+                b.notes.retain_mut(|n| {
+                    if !b.staves[n.staff].pitched() {
+                        return true;
+                    }
+                    let ids = &mut voices[n.staff];
+                    if ids.len() <= opt.jianpu_voice && !ids.contains(&n.voice) {
+                        ids.push(n.voice);
+                    }
+                    n.dx *= 1.8;
+                    ids.get(opt.jianpu_voice) == Some(&n.voice)
+                });
+            }
+        }
         for b in &mut score.bars {
             b.apply_view(opt);
         }
@@ -297,20 +316,18 @@ impl Bar {
                 _ => &m.text,
             };
             if seen.insert((m.time, &m.kind, text)) {
-                marks.push(Mark {
-                    staff: 0,
-                    time: m.time,
-                    kind: m.kind.clone(),
-                    text: text.clone(),
-                    nashville: None,
-                    below: m.below,
-                });
+                marks.push(Mark::new(0, m.time, &m.kind, text.clone(), m.below));
             }
         }
         marks.sort_by_key(|m| m.time);
         Self {
             ids: self.ids.clone(),
-            meter: self.meter,
+            meters: self
+                .meters
+                .iter()
+                .filter(|(j, _)| *j == 0)
+                .cloned()
+                .collect(),
             repeat: self.repeat,
             end: self.end.clone(),
             ending: self.ending.clone(),
@@ -359,14 +376,9 @@ impl Bar {
                 }
                 h.color = opt.colors.then_some(p.step as u8);
                 let mut add = |kind: &str, text| {
-                    self.marks.push(Mark {
-                        staff: n.staff,
-                        time: n.time,
-                        kind: kind.into(),
-                        text,
-                        nashville: None,
-                        below: true,
-                    })
+                    let mut mark = Mark::new(n.staff, n.time, kind, text, true);
+                    mark.dx = n.dx;
+                    self.marks.push(mark);
                 };
                 if opt.names {
                     add("name", pitch_name(p.step, p.alter));
@@ -387,7 +399,7 @@ impl Bar {
             }
         }
         if opt.mode == Chant {
-            self.meter = None;
+            self.meters.clear();
             if self.end.is_empty() {
                 self.end = "none".into();
             }

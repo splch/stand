@@ -16,6 +16,14 @@ fn main() -> Result<(), String> {
             "--nashville" => options.mode = Nashville,
             "--shape-four" => options.mode = ShapeFour,
             "--shape-seven" => options.mode = ShapeSeven,
+            "--jianpu-voice" => {
+                args.next();
+                options.mode = Jianpu;
+                options.jianpu_voice = args
+                    .peek()
+                    .and_then(|v| v.to_str()?.parse::<usize>().ok()?.checked_sub(1))
+                    .ok_or("--jianpu-voice expects a positive integer")?;
+            }
             "--jianpu" => options.mode = Jianpu,
             "--chant" => options.mode = Chant,
             "--mensural" => options.mode = Mensural,
