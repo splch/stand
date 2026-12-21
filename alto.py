@@ -142,6 +142,16 @@ def accidentals():
     bar = draw("M0 -90L242 0V81L0 -9Z")
     sharp = join(box(43, -341, 80, 297), box(162, -297, 199, 341), place(bar, y=121), place(bar, y=-112))
     yield 0xE262, "accidentalSharp", 242, sharp
+    reverse = place(flat, x=222, sx=-1)
+    yield 0xE280, "accidentalQuarterToneFlatStein", 222, reverse
+    yield 0xE281, "accidentalThreeQuarterTonesFlatZimmermann", 400, join(reverse, place(flat, x=178))
+    for code, name, count in [(0xE282, "QuarterToneSharpStein", 1), (0xE283, "ThreeQuarterTonesSharpStein", 3)]:
+        width = 120 * count + 60
+        bars = [place(bar, y=y, sx=width / 242) for y in (121, -112)]
+        stems = [box(x - 18, -315, x + 18, 315) for x in range(90, width, 120)]
+        yield code, "accidental" + name, width, join(*bars, *stems)
+    yield 0xE460, "accidentalKoron", 295, draw("M0 370H40V54L295 158V92L40 -12V-180H0Z")
+    yield 0xE461, "accidentalSori", 320, join(box(140, -310, 180, 310), draw("M0 153L320 0L0 -153V-85L190 0L0 85Z"))
     yield (
         0xE263,
         "accidentalDoubleSharp",
@@ -155,6 +165,32 @@ def accidentals():
     yield 0xE442, "accidentalBakiyeFlat", 287, join(place(flat, x=65), place(slash, y=252))
     yield 0xE440, "accidentalBuyukMucennebFlat", 287, join(place(flat, x=65), place(slash, y=252), place(slash, y=370))
     yield 0xE447, "accidentalBuyukMucennebSharp", 320, join(place(sharp, x=39), place(bar, sx=1.32, sy=0.75))
+
+
+def shapes():
+    triangle = draw("M0 125H300V-125Z")
+    diamond = draw("M0 0L150 145L300 0L150 -145Z")
+    for code, name, path, anchor in [
+        (0xE1B0, "Round", oval(150, 0, 150, 125), (0, 0)),
+        (0xE1B2, "Square", box(0, -125, 300, 125), (110, -110)),
+        (0xE1B4, "TriangleRight", triangle, (110, 115)),
+        (0xE1B6, "TriangleLeft", place(triangle, 300, 0, -1, -1), (-115, -110)),
+        (0xE1B8, "Diamond", diamond, (0, 0)),
+        (0xE1BA, "TriangleUp", draw("M0 -120L150 145L300 -120Z"), (-110, -110)),
+        (0xE1BC, "Moon", draw("M0 115H300C300 -215 0 -215 0 115Z"), (100, 0)),
+        (0xE1BE, "TriangleRound", draw("M0 90Q150 185 300 90L150 -155Z"), (85, 85)),
+    ]:
+        hollow = cut(path, place(path, 63, anchor[0] * 0.27, 0.58, 0.58))
+        for i, (suffix, outline) in enumerate([("White", hollow), ("Black", path)]):
+            glyph = "noteShape" + name + suffix
+            JOINS[glyph] = anchor
+            yield code + i, glyph, HEAD, outline
+    yield 0xE990, "chantPunctum", HEAD, box(0, -120, 300, 120)
+    JOINS["mensuralNoteheadSemiminimaWhite"] = JOINS["mensuralNoteheadMinimaWhite"] = (0, 0)
+    yield 0xE93C, "mensuralNoteheadMinimaWhite", HEAD, cut(diamond, place(diamond, 60, 0, 0.6, 0.6))
+    yield 0xE93D, "mensuralNoteheadSemiminimaWhite", HEAD, diamond
+    yield 0xE906, "chantCclef", 270, draw("M270 80H75V-80H270V-205H0V205H270Z")
+    yield 0xE902, "chantFclef", 400, join(box(0, -100, 140, 240), box(205, 55, 400, 205), box(205, -205, 400, -55))
 
 
 def rhythm():
@@ -325,5 +361,6 @@ def glyphs():
     yield from clefs(digits[8][3])
     yield from accidentals()
     yield from rhythm()
+    yield from shapes()
     yield from letters()
     yield from signs()

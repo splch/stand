@@ -7,10 +7,15 @@ mod musicxml;
 mod spacing;
 mod svg;
 mod tab;
+mod views;
+
+use views::Pitch;
+pub use views::{LayoutOptions, NotationMode, Wind};
 
 const TICKS_PER_QUARTER: u32 = 65_536;
 
 /// A parsed score that can reflow without rereading the MusicXML.
+#[derive(Clone)]
 pub struct Score {
     pub title: String,
     pub composer: String,
@@ -26,6 +31,10 @@ pub struct Score {
 #[derive(Clone, Copy, PartialEq)]
 struct Staff {
     clef: u16,
+    lines: u8,
+    minor: bool,
+    custom: [Option<i8>; 7],
+    mode: NotationMode,
     key: i8,
     line: u8,
     grand: bool,
@@ -33,7 +42,7 @@ struct Staff {
     paired: bool,
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 struct Bar {
     ids: Vec<String>,
     staves: Vec<Staff>,
@@ -56,14 +65,17 @@ enum Meter {
     Symbol(u16),
 }
 
+#[derive(Clone)]
 struct Mark {
     staff: usize,
     time: u32,
     kind: String,
     text: String,
+    nashville: Option<String>,
     below: bool,
 }
 
+#[derive(Clone)]
 struct Note {
     id: String,
     staff: usize,
@@ -84,7 +96,10 @@ struct Note {
     dx: f32,
 }
 
+#[derive(Clone)]
 struct Head {
+    pitch: Option<Pitch>,
+    color: Option<u8>,
     id: String,
     y: f32,
     accidental: Option<u16>,
@@ -99,6 +114,7 @@ struct Head {
 /// A rendered page. Coordinates start at the top left and increase rightward and downward.
 #[derive(Default)]
 pub struct Page {
+    pub large_print: bool,
     pub width: f32,
     pub height: f32,
     pub bars: Vec<Anchor>,
@@ -133,12 +149,17 @@ pub struct Item {
 }
 
 pub enum Shape {
+    Digit {
+        text: String,
+        id: String,
+    },
     Fret {
         text: String,
         id: String,
     },
     Glyph {
         code: u16,
+        color: Option<u8>,
         scale: f32,
         id: String,
     },

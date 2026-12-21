@@ -13,7 +13,7 @@ mkdir -p output
 cargo run --locked -- tests/alto.musicxml output
 ```
 
-Open `output/page-1.svg` in a browser. The one-page [sample](tests/alto.musicxml) uses all 86 glyphs in Stand Alto, the built-in music typeface. Stand embeds music symbols as SVG paths. Lyrics, labels, and fret numbers use the viewer’s fonts.
+Open `output/page-1.svg` in a browser. Stand embeds music symbols from its Stand Alto typeface as SVG paths. Lyrics, labels, and fret numbers use the viewer’s fonts.
 
 Install the CLI with `cargo install --locked --path .`, then run `stand-engraver score.musicxml [output-directory]`. The CLI writes `page-1.svg`, `page-2.svg`, and so on, overwriting files with those names. Use an existing directory or omit it to write to the current directory.
 
@@ -24,6 +24,30 @@ cargo run --locked -- --excerpt 64 1 < tests/alto.musicxml > output/excerpt.svg
 ```
 
 `--excerpt` takes a target width in **staff spaces** and a maximum number of printed bars per line. A staff space is the distance between adjacent lines on a standard staff. The example renders the whole score at one bar per line. To keep only the opening bars, use `Score::truncate` in Rust.
+
+## Choose a notation
+
+Choose one view and put its flag before the filename or `--excerpt`:
+
+```sh
+cargo run --locked -- --shape-seven --large-print tests/alto.musicxml output
+cargo run --locked -- --jianpu --excerpt 80 2 < tests/alto.musicxml > output/numbers.svg
+```
+
+| View | Output |
+| --- | --- |
+| `--chords` | One chart of written chord symbols from all parts. Stand doesn’t infer chords from notes. |
+| `--nashville` | The same chart with chord roots and bass notes numbered by key and mode. |
+| `--shape-four`, `--shape-seven` | Four or seven notehead shapes by scale degree. Written shapes take precedence. |
+| `--jianpu` | Numbered notation for one melody per staff. In minor keys, `1` is the tonic of the relative major. |
+| `--chant`, `--mensural` | Four-line square notation or mensural-style noteheads. These previews don’t reconstruct neumes, ligatures, or historical rhythms. |
+
+Use `--large-print` for larger symbols, heavier lines, and bold labels. On pitched staves, `--colors` colors noteheads and `--names` prints note names below the staff.
+
+Choose one fingering guide. Stand uses written pitches and skips unknown fingerings.
+
+- `--harmonica-c`: Richter tuning. `+` means blow, `-` draw, and `'` bend.
+- `--whistle-d` or `--recorder-c` (Baroque soprano): first-octave scale fingerings. Read left to right from the top hole down, starting with the recorder thumb. Filled circles mean closed holes.
 
 ## Use the Rust library
 
@@ -49,6 +73,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
+To switch views without reparsing, pass `&LayoutOptions` as the third argument to `layout_with` or `excerpt_with`. Set `mode` to the desired `NotationMode`, such as `NotationMode::Jianpu`.
+
 ### Match the page to the source
 
 - `Page::bars` holds one `Anchor` per printed bar. Its rectangle spans all parts, from the top staff line to the bottom one.
@@ -63,6 +89,8 @@ Coordinates start at the top left of each page and increase rightward and downwa
 Extract `.mxl` archives first. Stand reads uncompressed UTF-8 MusicXML with a `score-partwise` root. It matches measures by position, so all parts must have the same number of measures in the same order. Stand draws repeats and endings as written, not in playback order.
 
 Stand handles multiple voices and staves, cross-staff beams, clef changes, ties, slurs, lyrics, chord symbols and diagrams, dynamics, percussion, and tablature. TAB notes need a string number, with string 1 at the top. A missing fret appears as `?` rather than an open string.
+
+Stand reads one- to five-line staves, shape notes, figured bass, quarter tones in notes and key signatures, and explicit sori and koron signs. It ignores figured-bass extension lines and octave restrictions in key signatures.
 
 Stand ignores some MusicXML elements and rejects others, including unsupported clefs and note values. Check the output when you switch exporters.
 

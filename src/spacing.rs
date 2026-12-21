@@ -172,10 +172,16 @@ pub struct Spacing {
     pub spring: f32,
 }
 impl Bar {
-    pub fn spacing(&self) -> Spacing {
+    pub fn spacing(&self, large: bool) -> Spacing {
+        let chart = self.staves[0].chart();
         let mut cols = BTreeMap::new();
         for n in &self.notes {
             let (l, r, _) = cols.entry(n.time).or_insert((0.92_f32, 0.92_f32, 0.));
+            if self.staves[n.staff].mode == NotationMode::Jianpu {
+                *l = l.max(1.6);
+                let (dashes, dots) = views::extensions(n);
+                *r = r.max(1.6 + dots as f32 * 0.55 + dashes as f32 * 1.6);
+            }
             let scale = n.scale();
             let rest = n.heads.is_empty();
             let half = font::glyph(if rest { n.rest() } else { n.head() }).0 * scale / 2.;
@@ -202,7 +208,7 @@ impl Bar {
                 *r = r.max(stem_x(up) - font::STEM / 2. + font::glyph(n.flag(up)).2[2] + 0.32);
             }
             for (_, s, _) in &n.lyrics {
-                let w = text_width(s, 1.55) / 2. + 0.25;
+                let w = text_width(s, if large { 1.85 } else { 1.55 }) / 2. + 0.25;
                 *l = l.max(w);
                 *r = r.max(w);
             }
@@ -210,10 +216,24 @@ impl Bar {
         for m in &self.marks {
             if matches!(
                 m.kind.as_str(),
-                "harmony" | "implied" | "words" | "rehearsal" | "effect"
-            ) && m.time < self.duration
+                "harmony"
+                    | "implied"
+                    | "words"
+                    | "rehearsal"
+                    | "effect"
+                    | "figures"
+                    | "wind"
+                    | "name"
+            ) && (m.time < self.duration || chart || m.kind == "figures")
             {
-                let w = text_width(&m.text, 1.8) / 2. + 0.3;
+                let size = if chart {
+                    2.2
+                } else if large {
+                    2.
+                } else {
+                    1.8
+                };
+                let w = m.width(size) / 2. + 0.3;
                 let c = cols.entry(m.time).or_default();
                 c.0 = c.0.max(w);
                 c.1 = c.1.max(w);
@@ -223,6 +243,9 @@ impl Bar {
             cols.entry(t).or_default().2 = 3.;
         }
         let mut min = 0.5 + self.meter_width() + if self.repeat { 2. } else { 0. };
+        if chart {
+            cols.entry(0).or_default();
+        }
         let mut spring = 0.;
         let mut x = BTreeMap::new();
         let mut times = cols.keys().copied().skip(1).chain([self.duration]);
@@ -237,9 +260,13 @@ impl Bar {
                     spring,
                 },
             );
-            min += r;
+            min += r + if large { 0.5 } else { 0. };
             let beats = times.next().unwrap().saturating_sub(t) as f32 / TICKS_PER_QUARTER as f32;
-            spring += (1.9 + 0.55 * beats.max(0.0625).log2()).clamp(0.45, 4.);
+            spring += if chart {
+                beats * 2.
+            } else {
+                (1.9 + 0.55 * beats.max(0.0625).log2()).clamp(0.45, 4.)
+            };
         }
         min += if self.end == "repeat" { 1.8 } else { 0.4 };
         Spacing {
@@ -260,7 +287,20 @@ impl Bar {
         width + 0.94
     }
     pub fn prefix(&self) -> f32 {
-        5. + self.staves.iter().map(|s| s.key.abs()).max().unwrap_or(0) as f32 * 1.2
+        if self.staves[0].chart() {
+            return 0.;
+        }
+        5. + self
+            .staves
+            .iter()
+            .map(|s| {
+                if s.mode == NotationMode::Jianpu {
+                    1.5
+                } else {
+                    f32::from(s.key.abs()) * 1.2 + s.custom.iter().flatten().count() as f32 * 2.
+                }
+            })
+            .fold(0., f32::max)
     }
 }
 
