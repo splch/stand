@@ -4,11 +4,13 @@ mod font;
 mod layout;
 mod marks;
 mod musicxml;
+mod repair;
 mod spacing;
 mod svg;
 mod tab;
 mod views;
 
+pub use repair::repair_xml;
 use views::Pitch;
 pub use views::{LayoutOptions, NotationMode, Wind};
 
@@ -17,6 +19,8 @@ const TICKS_PER_QUARTER: u32 = 65_536;
 /// A parsed score that can reflow without rereading the MusicXML.
 #[derive(Clone)]
 pub struct Score {
+    /// Warnings from XML and MusicXML repairs.
+    pub warnings: Vec<String>,
     pub title: String,
     pub composer: String,
     /// Vertical space reserved for a host-drawn first-page figure, in staff spaces.

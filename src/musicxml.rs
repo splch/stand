@@ -235,28 +235,64 @@ impl Bar {
     }
 }
 
+// Infer a missing count only when both opening clefs and notes agree.
+fn two_staves(part: Node) -> bool {
+    let Some(first) = part.children().find(|n| n.has_tag_name("measure")) else {
+        return false;
+    };
+    let clefs = first
+        .descendants()
+        .filter(|n| n.has_tag_name("clef"))
+        .map(|n| n.attribute("number"));
+    if !clefs.eq([Some("1"), Some("2")]) {
+        return false;
+    }
+    let mut seen = [false; 2];
+    for note in part.descendants().filter(|n| n.has_tag_name("note")) {
+        match text(note, "staff") {
+            "1" => seen[0] = true,
+            "2" => seen[1] = true,
+            "" => (),
+            _ => return false,
+        }
+    }
+    seen == [true, true]
+}
+
+fn positive_divisions(s: &str) -> Option<f64> {
+    let s = s.strip_prefix('+').unwrap_or(s);
+    if !s.bytes().all(|b| b.is_ascii_digit() || b == b'.') {
+        return None;
+    }
+    s.parse().ok().filter(|&n| n > 0. && n <= u32::MAX as f64)
+}
+
 impl Score {
     pub fn has_tab(&self) -> bool {
         self.bars
             .iter()
             .any(|b| b.staves.iter().any(|s| s.strings > 0))
     }
-    /// Read uncompressed MusicXML. All parts must have the same written bar sequence.
+
+    /// Read partwise MusicXML and record repairs in [Score::warnings].
     pub fn parse(xml: &str) -> Result<Self, String> {
-        let opts = roxmltree::ParsingOptions {
-            allow_dtd: true,
-            nodes_limit: 3_000_000,
-            ..Default::default()
-        };
-        let doc = roxmltree::Document::parse_with_options(xml, opts).map_err(|e| match e {
-            roxmltree::Error::NodesLimitReached => "MusicXML exceeds 3 million nodes".into(),
-            _ => e.to_string(),
-        })?;
+        Self::read(xml, true)
+    }
+
+    /// Read partwise MusicXML without repairs or schema validation.
+    pub fn parse_strict(xml: &str) -> Result<Self, String> {
+        Self::read(xml, false)
+    }
+
+    fn read(xml: &str, recover: bool) -> Result<Self, String> {
+        let mut reader = repair::Reader::default();
+        let (doc, warnings) = reader.parse(xml, recover)?;
         let root = doc.root_element();
         if !root.has_tag_name("score-partwise") {
             return Err("expected score-partwise".into());
         }
         let mut score = Self {
+            warnings,
             title: text(root, "work-title").into(),
             composer: root
                 .descendants()
@@ -280,7 +316,18 @@ impl Score {
             .enumerate()
         {
             let offset = score.names.len();
-            let count = text(part, "staves").parse::<usize>().unwrap_or(1);
+            let declared = part.descendants().find(|n| n.has_tag_name("staves"));
+            let count = if recover && declared.is_none() && two_staves(part) {
+                score.warnings.push(format!(
+                    "part {}: inferred two staves from clefs and notes",
+                    p + 1
+                ));
+                2
+            } else {
+                declared
+                    .and_then(|n| n.text()?.trim().parse().ok())
+                    .unwrap_or(1)
+            };
             if count == 0 || count > 64 - offset {
                 return Err("invalid staff count".into());
             }
@@ -360,14 +407,17 @@ impl Score {
                 let mut figure_offset = 0.;
                 let mut alterations = BTreeMap::new();
                 for n in m.children().filter(Node::is_element) {
-                    let dt = text(n, "duration").parse::<u32>().unwrap_or(0) as f64 / divisions;
+                    let dt = positive_divisions(text(n, "duration")).unwrap_or(0.) / divisions;
+                    if !dt.is_finite() {
+                        return Err("duration out of range".into());
+                    }
                     match n.tag_name().name() {
                         "attributes" => {
                             if let Ok(r) = text(n, "multiple-rest").parse() {
                                 b.rests = r;
                             }
-                            if let Ok(d) = text(n, "divisions").parse::<u32>() {
-                                divisions = d.max(1) as f64;
+                            if let Some(d) = positive_divisions(text(n, "divisions")) {
+                                divisions = d;
                             }
                             for key in n.children().filter(|c| c.has_tag_name("key")) {
                                 let mut custom = [None; 7];
@@ -622,7 +672,8 @@ impl Score {
                                     }
                                     h
                                 } else {
-                                    head(n, &staff, j, &mut alterations)?
+                                    let warnings = recover.then_some(&mut score.warnings);
+                                    head(n, &staff, j, &mut alterations, warnings)?
                                 };
                                 if h.pitch.is_some() {
                                     h.y += octaves[j];
@@ -700,14 +751,22 @@ fn head(
     staff: &Staff,
     j: usize,
     state: &mut BTreeMap<(usize, i16), i8>,
+    warnings: Option<&mut Vec<String>>,
 ) -> Result<Head, String> {
     let step = text(n, "step");
     let index = step_index(step)?;
-    let octave = text(n, "octave")
-        .parse::<u8>()
-        .ok()
-        .filter(|&v| v <= 9)
-        .ok_or_else(|| format!("bad octave '{}'", text(n, "octave")))?;
+    let written = text(n, "octave");
+    let octave = match (written.parse::<i8>(), warnings) {
+        (Ok(o @ 0..=9), _) => o,
+        (Ok(o @ (-1 | 10)), Some(log)) => {
+            if log.len() < 16 {
+                let at = n.range().start;
+                log.push(format!("byte {at}: kept out-of-range octave {o}"));
+            }
+            o
+        }
+        _ => return Err(format!("bad octave '{written}'")),
+    };
     let pitch = Pitch {
         step: index,
         octave,

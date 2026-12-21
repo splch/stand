@@ -41,7 +41,7 @@ pub struct LayoutOptions {
 #[derive(Clone, Copy)]
 pub(super) struct Pitch {
     pub step: usize,
-    pub octave: u8,
+    pub octave: i8,
     pub alter: i8,
 }
 
@@ -265,6 +265,7 @@ impl Score {
         }
         if matches!(opt.mode, ChordChart | Nashville) {
             return Cow::Owned(Self {
+                warnings: self.warnings.clone(),
                 title: self.title.clone(),
                 composer: self.composer.clone(),
                 figure_height: self.figure_height,
