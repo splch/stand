@@ -122,3 +122,60 @@ fn reduced_percussion_staves_have_no_extra_ledger_lines() {
         assert!(page.bars[0].height > 0.);
     }
 }
+
+#[test]
+fn charts_keep_decimal_alterations_and_merge_repeated_symbols_across_parts() {
+    let chord = "<harmony><root><root-step>F</root-step><root-alter>1.0</root-alter></root>
+        <kind>major</kind><bass><bass-step>B</bass-step><bass-alter>-1.0</bass-alter></bass></harmony>";
+    let music = Score::parse(&format!(
+        "<score-partwise>
+            <part><measure>{chord}<direction><direction-type><words>Solo</words></direction-type></direction>{NOTE}</measure></part>
+            <part><measure>{chord}{NOTE}</measure></part>
+        </score-partwise>"
+    )).unwrap();
+    for (mode, label) in [(ChordChart, "F♯/B♭"), (Nashville, "♯4/♭7")] {
+        let options = LayoutOptions {
+            mode,
+            ..Default::default()
+        };
+        let svg = music.excerpt_with(50., 1, &options).svg();
+        assert_eq!(svg.matches(label).count(), 1);
+        assert!(svg.contains("Solo"));
+    }
+}
+
+#[test]
+fn large_print_styles_stay_inside_the_score() {
+    let options = LayoutOptions {
+        large_print: true,
+        names: true,
+        colors: true,
+        ..Default::default()
+    };
+    let music = score(NOTE);
+    let svg = music.excerpt_with(90., 1, &options).svg();
+    let doc = roxmltree::Document::parse(&svg).unwrap();
+    let root = doc.root_element();
+    assert_eq!(root.attribute("width"), Some("720"));
+    assert_eq!(root.attribute("font-weight"), Some("bold"));
+    assert!(!doc.descendants().any(|n| n.has_tag_name("style")));
+    assert!(
+        doc.descendants()
+            .any(|n| n.attribute("data-note") == Some("n") && n.has_attribute("fill"))
+    );
+    assert!(doc.descendants().any(|n| n.text() == Some("D")));
+    assert!(!music.excerpt(90., 1).svg().contains("bold"));
+}
+
+#[test]
+fn excerpt_starts_a_line_at_each_key_change() {
+    let music = Score::parse(&format!(
+        "<score-partwise><part><measure>{NOTE}</measure><measure>{NOTE}</measure>
+        <measure><attributes><key><fifths>2</fifths></key></attributes>{NOTE}</measure></part></score-partwise>"
+    )).unwrap();
+    let page = music.excerpt(80., usize::MAX);
+    assert_eq!(
+        page.bars.iter().map(|b| b.system).collect::<Vec<_>>(),
+        [0, 0, 1]
+    );
+}

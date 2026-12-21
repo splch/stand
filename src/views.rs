@@ -1,6 +1,7 @@
 use super::*;
-use std::borrow::Cow;
+use std::{borrow::Cow, collections::BTreeSet};
 
+/// How to render a score. Charts use the harmony symbols in the MusicXML.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum NotationMode {
     #[default]
@@ -14,6 +15,7 @@ pub enum NotationMode {
     Mensural,
 }
 
+/// A fingering guide based on written pitches.
 #[derive(Clone, Copy)]
 pub enum Wind {
     HarmonicaC,
@@ -21,11 +23,15 @@ pub enum Wind {
     RecorderC,
 }
 
+/// Select a notation and optional reading aids for one layout.
 #[derive(Clone, Copy, Default)]
 pub struct LayoutOptions {
     pub mode: NotationMode,
+    /// Use 12 pixels per staff space instead of 8 and reflow to fit the page.
     pub large_print: bool,
+    /// Color pitched noteheads by letter name.
     pub colors: bool,
+    /// Print pitch names below each pitched staff.
     pub names: bool,
     pub wind: Option<Wind>,
 }
@@ -125,10 +131,10 @@ impl Staff {
     pub fn tonic(self) -> usize {
         (4 * i16::from(self.key)).rem_euclid(7) as usize
     }
-    pub fn degree(self, step: usize, alter: i8, numbers: bool) -> String {
+    pub fn degree(self, step: usize, alter: i8, nashville: bool) -> String {
         let mut degree = (step + 7 - self.tonic()) % 7;
         let mut delta = alter - self.alter(step);
-        if numbers && self.minor {
+        if nashville && self.minor {
             degree = (degree + 2) % 7;
             if matches!(degree, 2 | 5 | 6) {
                 delta -= 2;
@@ -229,14 +235,21 @@ impl Page {
 }
 
 impl Score {
+    /// Like [`Score::layout`], with a choice of notation and reading aids.
     pub fn layout_with(&self, width: f32, height: f32, options: &LayoutOptions) -> Vec<Page> {
         self.view(options)
             .pages(width, height, None, options.large_print)
     }
-    pub fn excerpt_with(&self, width: f32, bars: usize, options: &LayoutOptions) -> Page {
+    /// Like [`Score::excerpt`], with a choice of notation and reading aids.
+    pub fn excerpt_with(&self, width: f32, bars_per_line: usize, options: &LayoutOptions) -> Page {
         let mut p = self
             .view(options)
-            .pages(width, f32::MAX, Some(bars.max(1)), options.large_print)
+            .pages(
+                width,
+                f32::MAX,
+                Some(bars_per_line.max(1)),
+                options.large_print,
+            )
             .remove(0);
         p.height = p.systems.last().unwrap().1 + 0.6;
         p
@@ -270,27 +283,31 @@ impl Score {
 impl Bar {
     // Keep source measure IDs and timing, but don't copy notes into a chart.
     fn chart(&self, mode: NotationMode) -> Self {
-        let mut marks: Vec<_> = self
-            .marks
-            .iter()
-            .filter(|m| {
-                matches!(
-                    m.kind.as_str(),
-                    "harmony" | "implied" | "rehearsal" | "words" | "segno" | "coda"
-                )
-            })
-            .cloned()
-            .collect();
-        for m in &mut marks {
-            m.staff = 0;
-            if mode == NotationMode::Nashville
-                && let Some(label) = m.nashville.take()
-            {
-                m.text = label;
+        let mut marks = vec![];
+        let mut seen = BTreeSet::new();
+        for m in &self.marks {
+            if !matches!(
+                m.kind.as_str(),
+                "harmony" | "implied" | "rehearsal" | "words" | "segno" | "coda"
+            ) {
+                continue;
+            }
+            let text = match mode {
+                NotationMode::Nashville => m.nashville.as_ref().unwrap_or(&m.text),
+                _ => &m.text,
+            };
+            if seen.insert((m.time, &m.kind, text)) {
+                marks.push(Mark {
+                    staff: 0,
+                    time: m.time,
+                    kind: m.kind.clone(),
+                    text: text.clone(),
+                    nashville: None,
+                    below: m.below,
+                });
             }
         }
         marks.sort_by_key(|m| m.time);
-        marks.dedup_by(|a, b| a.time == b.time && a.kind == b.kind && a.text == b.text);
         Self {
             ids: self.ids.clone(),
             meter: self.meter,
