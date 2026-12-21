@@ -6,6 +6,20 @@ use super::{
 use std::collections::BTreeMap;
 
 impl Staff {
+    // Diatonic steps from C0 to the top line. Notes and key signatures share this origin.
+    pub(super) fn top_pitch(self) -> i16 {
+        let clef_pitch = match self.clef {
+            0xe062 => 24,
+            0xe064 => 17,
+            0xe065 => 31,
+            0xe05c => 28,
+            0xe052 => 25,
+            0xe053 => 39,
+            _ => 32,
+        };
+        clef_pitch + 2 * (i16::from(self.lines) - i16::from(self.line))
+    }
+
     pub fn clef_y(self) -> f32 {
         if self.clef == 0xe069 {
             self.height() / 2.
@@ -38,14 +52,10 @@ impl Staff {
             draw(x, y, code);
             x += font::glyph(code).0 + spacing::ACCIDENTAL_GAP;
         };
-        let base = match self.clef {
-            0xe05c => 0.,
-            0xe062 => 3.,
-            _ => 4.,
-        };
+        let top = self.top_pitch().rem_euclid(7);
         for (i, alteration) in self.custom.into_iter().enumerate() {
             if let Some(value) = alteration {
-                let y = (2. * cy + base - i as f32).rem_euclid(7.) / 2.;
+                let y = f32::from((top - i as i16).rem_euclid(7)) / 2.;
                 accidental(y, musicxml::accidental(value));
             }
         }
@@ -54,13 +64,14 @@ impl Staff {
         } else {
             (0xe262, [0., 1.5, -0.5, 1., 2.5, 0.5, 2.])
         };
-        let shift = match self.clef {
-            0xe062 | 0xe064 | 0xe065 => 1.,
-            0xe05c => 0.5,
-            _ => 0.,
-        };
+        // The patterns above assume F (step 3) on the top line of a treble staff.
+        let shift = f32::from(top - 3) / 2.;
         for y in steps.into_iter().take(self.key.unsigned_abs() as usize) {
-            accidental(y + shift, code);
+            let mut y = y + shift;
+            if y < -0.5 || y > self.height() + 0.5 {
+                y = y.rem_euclid(3.5);
+            }
+            accidental(y, code);
         }
         x + 0.4
     }
@@ -673,8 +684,7 @@ impl Page {
                 _ => sky.include(std::slice::from_ref(item)),
             }
         }
-        // Clear stems in every voice before adding ornaments to the skyline.
-        // Otherwise adjacent ornaments in the same bin push each other up.
+        // Position all ornaments against the stems first so neighbors in one bin stay level.
         for item in &mut ornaments {
             let [l, _, r, b] = item.bounds();
             item.y -= (b + 0.25 - sky.edge(l, r, false)).max(0.);

@@ -558,15 +558,6 @@ fn head(
         .ok_or("bad octave")?;
     // Diatonic steps from C0, not sounding MIDI pitches.
     let pitch = 7 * i16::from(octave) + index as i16;
-    let top = match staff.clef {
-        0xe062 => 24,
-        0xe064 => 17,
-        0xe065 => 31,
-        0xe05c => 28,
-        0xe052 => 25,
-        0xe053 => 39,
-        _ => 32,
-    } + 2 * (i16::from(staff.lines) - i16::from(staff.line));
     let tie = span(n, &[if has(n, "tied") { "tied" } else { "tie" }]);
     let alter = alteration(text(n, "alter"))?;
     let key = staff.alter(index);
@@ -598,7 +589,7 @@ fn head(
         }),
         color: None,
         id: n.attribute("id").unwrap_or("").into(),
-        y: f32::from(top - pitch) * 0.5,
+        y: f32::from(staff.top_pitch() - pitch) * 0.5,
         accidental,
         dx: 0.,
         accidental_x: 0.,

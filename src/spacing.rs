@@ -27,12 +27,12 @@ impl Note {
         (self.staff, self.time, self.dx as i32)
     }
 
-    fn stem_up(&self) -> bool {
+    fn stem_up(&self, height: f32) -> bool {
         self.stem.unwrap_or_else(|| {
             self.heads
                 .first()
                 .zip(self.heads.last())
-                .is_some_and(|(a, b)| a.y + b.y > 4.)
+                .is_some_and(|(a, b)| a.y + b.y > height)
         })
     }
     pub(super) fn flag(&self, up: bool) -> u16 {
@@ -129,7 +129,7 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
                 return Err("too many simultaneous notes".into());
             }
             n.heads.sort_by(|a, b| b.y.total_cmp(&a.y));
-            let up = n.stem_up();
+            let up = n.stem_up(b.staves[n.staff].height());
             if !up {
                 n.heads.reverse();
             }
@@ -210,7 +210,7 @@ impl Bar {
                 *r = r.max(margin + half + n.dx + h.dx + n.dots as f32 * 0.55);
             }
             if !rest && n.value >= 3 && n.beam.is_empty() && !n.grace && staff.strings == 0 {
-                let up = n.stem_up();
+                let up = n.stem_up(staff.height());
                 *r = r.max(stem_x(up) - font::STEM / 2. + font::glyph(n.flag(up)).2[2] + 0.32);
             }
             // Wide marks need clearance on both sides of the beat.

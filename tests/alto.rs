@@ -6,6 +6,7 @@ use std::collections::BTreeSet;
 fn specimen_glyphs_are_defined_and_stay_inside_the_page() {
     let music = Score::parse(include_str!("alto.musicxml")).unwrap();
     for width in [48., 100.] {
+        let mut codes = BTreeSet::new();
         for page in music.layout(width, 140.) {
             let svg = page.svg();
             let doc = roxmltree::Document::parse(&svg).unwrap();
@@ -18,6 +19,7 @@ fn specimen_glyphs_are_defined_and_stay_inside_the_page() {
             }
             for item in page.items {
                 if let Shape::Glyph { code, .. } = item.shape {
+                    codes.insert(code);
                     let [l, t, r, b] = item.bounds();
                     assert!(
                         0. <= l && l < r && r <= page.width && 0. <= t && t < b && b <= page.height,
@@ -26,6 +28,7 @@ fn specimen_glyphs_are_defined_and_stay_inside_the_page() {
                 }
             }
         }
+        assert_eq!(codes.len(), 86);
     }
 }
 
@@ -162,5 +165,31 @@ fn half_notes_stay_distinct_on_and_between_staff_lines() {
                 );
             }
         }
+    }
+}
+
+#[test]
+fn key_signatures_follow_the_clef_line_and_staff_height() {
+    let sharp = "<fifths>1</fifths>";
+    let quarter_sharp = "<key-step>F</key-step><key-alter>0.5</key-alter>";
+    for (clef, line, lines, change, key, code, octave) in [
+        ("C", 4, 5, 0, sharp, 0xe262, 4),
+        ("G", 2, 4, 0, sharp, 0xe262, 4),
+        ("F", 4, 5, -1, quarter_sharp, 0xe282, 2),
+    ] {
+        let page = row(&format!(
+            "<attributes><key>{key}</key><clef><sign>{clef}</sign><line>{line}</line>
+             <clef-octave-change>{change}</clef-octave-change></clef>
+             <staff-details><staff-lines>{lines}</staff-lines></staff-details></attributes>
+             <note><pitch><step>F</step><octave>{octave}</octave></pitch><duration>1</duration></note>"
+        ));
+        let y = |target| {
+            page.items
+                .iter()
+                .find(|i| matches!(i.shape, Shape::Glyph { code, .. } if code == target))
+                .unwrap()
+                .y
+        };
+        assert_eq!(y(code), y(0xe0a4), "{clef} clef on line {line}");
     }
 }
