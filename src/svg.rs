@@ -21,16 +21,18 @@ impl Page {
     /// Render the page as SVG, embedding only the music glyphs it uses.
     pub fn svg(&self) -> String {
         let pixels = if self.large_print { 12. } else { 8. };
+        let style = if self.large_print {
+            r#" font-family="sans-serif" font-weight="bold""#
+        } else {
+            ""
+        };
         let mut svg = format!(
-            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}" viewBox="0 0 {} {}" fill="currentColor"><defs>"#,
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}" viewBox="0 0 {} {}" fill="currentColor"{style}><defs>"#,
             self.width * pixels,
             self.height * pixels,
             q(self.width),
             q(self.height)
         );
-        if self.large_print {
-            svg.push_str("<style>text{font-family:sans-serif;font-weight:bold}</style>");
-        }
         let mut seen = BTreeSet::new();
         for item in &self.items {
             if let Shape::Glyph { code, .. } = item.shape
@@ -133,6 +135,7 @@ impl Item {
                 )
             }
             Shape::Text { text, size, role } => {
+                let family = if large { "" } else { r#" font-family="serif""# };
                 let style = if *role == "harm implied" {
                     r#" font-style="italic""#
                 } else {
@@ -140,7 +143,7 @@ impl Item {
                 };
                 write!(
                     svg,
-                    r#"<text x="{x}" y="{y}" font-family="serif" font-size="{}" class="{role}"{style} text-anchor="middle">{}</text>"#,
+                    r#"<text x="{x}" y="{y}"{family} font-size="{}" class="{role}"{style} text-anchor="middle">{}</text>"#,
                     q(*size),
                     escape(text)
                 )

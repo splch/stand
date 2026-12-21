@@ -370,14 +370,18 @@ impl Score {
         let indent = room(&self.names);
         let later = room(&self.short);
         let next = match fixed {
-            Some(limit) => (0..self.bars.len())
-                .map(|i| {
-                    let end = i.saturating_add(limit).min(self.bars.len());
-                    (i + 1..end)
-                        .find(|&j| self.bars[j].staves != self.bars[i].staves)
-                        .unwrap_or(end)
-                })
-                .collect(),
+            Some(limit) => {
+                // Only scan from actual line starts, even when the whole score fits on one line.
+                let mut next = vec![0; self.bars.len()];
+                let mut start = 0;
+                for run in self.bars.chunk_by(|a, b| a.staves == b.staves) {
+                    for line in run.chunks(limit) {
+                        next[start] = start + line.len();
+                        start += line.len();
+                    }
+                }
+                next
+            }
             None => spacing::breaks(&self.bars, &spacing, width - 6. - later, indent - later),
         };
         let mut start = 0;

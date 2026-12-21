@@ -200,6 +200,7 @@ impl Score {
                                     let i = step_index(step.text().unwrap_or("").trim())?;
                                     let a = step
                                         .next_sibling_element()
+                                        .filter(|e| e.has_tag_name("key-alter"))
                                         .and_then(|e| e.text())
                                         .ok_or("missing key alteration")?;
                                     custom[i] = Some(alteration(a.trim())?);
@@ -207,13 +208,13 @@ impl Score {
                                 let target = key
                                     .attribute("number")
                                     .and_then(|v| v.parse::<usize>().ok());
+                                let fifths =
+                                    text(key, "fifths").parse::<i8>().unwrap_or(0).clamp(-7, 7);
+                                let minor = text(key, "mode") == "minor";
                                 for (i, s) in staves.iter_mut().enumerate() {
                                     if target.is_none_or(|j| j == i + 1) {
-                                        s.key = text(key, "fifths")
-                                            .parse::<i8>()
-                                            .unwrap_or(0)
-                                            .clamp(-7, 7);
-                                        s.minor = text(key, "mode") == "minor";
+                                        s.key = fifths;
+                                        s.minor = minor;
                                         s.custom = custom;
                                     }
                                 }
@@ -518,7 +519,7 @@ impl Score {
     }
 }
 
-fn step_index(s: &str) -> Result<usize, String> {
+pub(super) fn step_index(s: &str) -> Result<usize, String> {
     "CDEFGAB"
         .find(s)
         .filter(|_| s.len() == 1)
@@ -526,7 +527,10 @@ fn step_index(s: &str) -> Result<usize, String> {
 }
 
 // Accidentals are stored in quarter steps, including in the measure state.
-fn alteration(s: &str) -> Result<i8, String> {
+pub(super) fn alteration(s: &str) -> Result<i8, String> {
+    if s.is_empty() {
+        return Ok(0);
+    }
     let a = s.parse::<f32>().map_err(|_| "unsupported alteration")? * 2.;
     if a.fract() != 0. || a.abs() > 4. {
         return Err("unsupported alteration".into());
@@ -564,10 +568,7 @@ fn head(
         _ => 32,
     } + 2 * (i16::from(staff.lines) - i16::from(staff.line));
     let tie = span(n, &[if has(n, "tied") { "tied" } else { "tie" }]);
-    let alter = match text(n, "alter") {
-        "" => 0,
-        s => alteration(s)?,
-    };
+    let alter = alteration(text(n, "alter"))?;
     let key = staff.alter(index);
     let old = state.insert((j, pitch), alter).unwrap_or(key);
     let accidental = match text(n, "accidental") {

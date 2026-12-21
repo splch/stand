@@ -15,11 +15,6 @@ fn harmony(n: Node, numbers: Option<Staff>) -> String {
     if text(n, "kind") == "none" {
         return "N.C.".into();
     }
-    let acc = |tag| match text(n, tag) {
-        "-1" => "♭",
-        "1" => "♯",
-        _ => "",
-    };
     let k = n.children().find(|k| k.has_tag_name("kind")).unwrap_or(n);
     let symbols = k.attribute("use-symbols") == Some("yes");
     let kind = match text(n, "kind") {
@@ -57,16 +52,16 @@ fn harmony(n: Node, numbers: Option<Staff>) -> String {
     };
     let name = |tag, alter| {
         let step = text(n, tag);
-        if let Some(staff) = numbers
-            && let Some(i) = "CDEFGAB".find(step).filter(|_| step.len() == 1)
-        {
-            return staff.degree(
-                i,
-                text(n, alter).parse::<i8>().unwrap_or(0).clamp(-2, 2) * 2,
-                true,
-            );
+        let Ok(i) = musicxml::step_index(step) else {
+            return step.to_owned();
+        };
+        let Ok(a) = musicxml::alteration(text(n, alter)) else {
+            return format!("{step}?");
+        };
+        match numbers {
+            Some(staff) => staff.degree(i, a, true),
+            None => views::pitch_name(i, a),
         }
-        format!("{step}{}", acc(alter))
     };
     let root = if text(n, "root-step").is_empty() {
         text(n, "numeral-root").into()
