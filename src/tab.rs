@@ -110,7 +110,7 @@ impl Page {
 impl Staff {
     pub fn height(self) -> f32 {
         if self.strings == 0 {
-            4.
+            f32::from(self.lines - 1)
         } else {
             (self.strings - 1) as f32 * GAP
         }
@@ -141,6 +141,8 @@ pub fn fret(n: Node, s: Staff) -> Result<Head, String> {
         f.into()
     };
     Ok(Head {
+        pitch: None,
+        color: None,
         id: n.attribute("id").unwrap_or("").into(),
         y: (string - 1) as f32 * GAP,
         fret: Some(label),
@@ -176,6 +178,8 @@ pub fn unpitched(n: Node, key: Option<u8>) -> Head {
     };
     let cymbal = matches!(key, Some(42 | 44 | 46 | 49 | 51..=59));
     Head {
+        pitch: None,
+        color: None,
         id: n.attribute("id").unwrap_or("").into(),
         y,
         fret: None,
@@ -208,6 +212,7 @@ pub fn effects(n: Node, b: &mut Bar, staff: usize, time: u32) {
                     staff,
                     time,
                     kind: "fingering".into(),
+                    nashville: None,
                     text: e.text().unwrap_or("").into(),
                     below: e.attribute("placement") == Some("below"),
                 });
@@ -278,6 +283,7 @@ fn add(b: &mut Bar, staff: usize, time: u32, label: &str) {
             staff,
             time,
             kind: "effect".into(),
+            nashville: None,
             text: label.into(),
             below: false,
         });

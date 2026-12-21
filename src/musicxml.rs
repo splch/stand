@@ -125,6 +125,10 @@ impl Score {
             let mut staves = vec![
                 Staff {
                     clef: 0xe050,
+                    lines: 5,
+                    minor: false,
+                    custom: [None; 7],
+                    mode: NotationMode::Standard,
                     line: 2,
                     grand: false,
                     strings: 0,
@@ -178,6 +182,7 @@ impl Score {
                 let (mut t, mut prev) = (0.0_f64, 0);
                 b.staves.extend(&staves);
                 let mut chord_start = b.notes.len();
+                let mut figure_offset = 0.;
                 let mut alterations = std::collections::BTreeMap::new();
                 for n in m.children().filter(Node::is_element) {
                     let dt = text(n, "duration").parse::<u32>().unwrap_or(0) as f64 / divisions;
@@ -189,9 +194,29 @@ impl Score {
                             if let Ok(d) = text(n, "divisions").parse::<u32>() {
                                 divisions = d.max(1) as f64;
                             }
-                            if let Ok(k) = text(n, "fifths").parse::<i8>() {
-                                for s in &mut staves {
-                                    s.key = k.clamp(-7, 7);
+                            for key in n.children().filter(|c| c.has_tag_name("key")) {
+                                let mut custom = [None; 7];
+                                for step in key.children().filter(|c| c.has_tag_name("key-step")) {
+                                    let i = step_index(step.text().unwrap_or("").trim())?;
+                                    let a = step
+                                        .next_sibling_element()
+                                        .filter(|e| e.has_tag_name("key-alter"))
+                                        .and_then(|e| e.text())
+                                        .ok_or("missing key alteration")?;
+                                    custom[i] = Some(alteration(a.trim())?);
+                                }
+                                let target = key
+                                    .attribute("number")
+                                    .and_then(|v| v.parse::<usize>().ok());
+                                let fifths =
+                                    text(key, "fifths").parse::<i8>().unwrap_or(0).clamp(-7, 7);
+                                let minor = text(key, "mode") == "minor";
+                                for (i, s) in staves.iter_mut().enumerate() {
+                                    if target.is_none_or(|j| j == i + 1) {
+                                        s.key = fifths;
+                                        s.minor = minor;
+                                        s.custom = custom;
+                                    }
                                 }
                             }
                             if let (Ok(a), Ok(d)) =
@@ -248,11 +273,13 @@ impl Score {
                                     .enumerate()
                                     .filter(|(i, _)| target.is_none_or(|v| v == i + 1))
                                 {
-                                    if s.strings > 0
-                                        && let Ok(lines) = text(d, "staff-lines").parse::<u8>()
-                                    {
-                                        s.strings = lines.clamp(2, 12).max(strings);
-                                        s.clef = if lines <= 4 { 0xe06e } else { 0xe06d };
+                                    if let Ok(lines) = text(d, "staff-lines").parse::<u8>() {
+                                        if s.strings > 0 {
+                                            s.strings = lines.clamp(2, 12).max(strings);
+                                            s.clef = if lines <= 4 { 0xe06e } else { 0xe06d };
+                                        } else {
+                                            s.lines = lines.clamp(1, 5);
+                                        }
                                     }
                                     for style in d.children().filter(Node::is_element) {
                                         let on = style.attribute("type") == Some("start");
@@ -295,6 +322,7 @@ impl Score {
                                                 time: u32::MAX,
                                                 kind: "words".into(),
                                                 text: format!("×{times}"),
+                                                nashville: None,
                                                 below: false,
                                             });
                                         }
@@ -310,18 +338,27 @@ impl Score {
                                 }
                             }
                         }
-                        "direction" | "harmony" if n.attribute("print-object") != Some("no") => {
+                        "direction" | "harmony" | "figured-bass"
+                            if n.attribute("print-object") != Some("no") =>
+                        {
                             let j = text(n, "staff")
                                 .parse::<usize>()
                                 .unwrap_or(1)
                                 .clamp(1, count)
                                 - 1;
-                            let at = ticks(
-                                t + text(n, "offset").parse::<f64>().unwrap_or(0.) / divisions,
-                            );
+                            let at = if n.has_tag_name("figured-bass") {
+                                let start = ticks(t + figure_offset);
+                                figure_offset += dt;
+                                start
+                            } else {
+                                ticks(
+                                    t + text(n, "offset").parse::<f64>().unwrap_or(0.) / divisions,
+                                )
+                            };
                             marks::read(n, b, offset + j, at, &mut octaves[j], &mut score.frames);
                         }
                         "note" => {
+                            figure_offset = 0.;
                             let chord = has(n, "chord");
                             if !chord {
                                 chord_start = b.notes.len();
@@ -427,7 +464,12 @@ impl Score {
                                         .find(|c| c.has_tag_name("instrument"))
                                         .and_then(|c| drums.get(c.attribute("id")?))
                                         .copied();
-                                    tab::unpitched(n, key)
+                                    let mut h = tab::unpitched(n, key);
+                                    if staff.lines < 5 {
+                                        h.y = (h.y - 2. + staff.height() / 2.)
+                                            .clamp(0., staff.height());
+                                    }
+                                    h
                                 } else {
                                     head(n, &staff, j, &mut alterations)?
                                 };
@@ -438,7 +480,8 @@ impl Score {
                                     "diamond" => Some(0xe0db),
                                     "triangle" => Some(0xe0be),
                                     "slash" => Some(0xe100),
-                                    _ => h.symbol,
+                                    "square" => Some(0xe1b2 + u16::from(note.value >= 2)),
+                                    name => views::shape(name, note.value).or(h.symbol),
                                 };
                                 if styles[j].1 {
                                     h.y = 2.;
@@ -476,7 +519,30 @@ impl Score {
     }
 }
 
-// Diatonic steps from C0, not sounding MIDI pitches. Accidentals reset each bar.
+pub(super) fn step_index(s: &str) -> Result<usize, String> {
+    "CDEFGAB"
+        .find(s)
+        .filter(|_| s.len() == 1)
+        .ok_or_else(|| "bad pitch".into())
+}
+
+// Accidentals are stored in quarter steps, including in the measure state.
+pub(super) fn alteration(s: &str) -> Result<i8, String> {
+    if s.is_empty() {
+        return Ok(0);
+    }
+    let a = s.parse::<f32>().map_err(|_| "unsupported alteration")? * 2.;
+    if a.fract() != 0. || a.abs() > 4. {
+        return Err("unsupported alteration".into());
+    }
+    Ok(a as i8)
+}
+pub(super) fn accidental(a: i8) -> u16 {
+    [
+        0xe264, 0xe281, 0xe260, 0xe280, 0xe261, 0xe282, 0xe262, 0xe283, 0xe263,
+    ][(a + 4) as usize]
+}
+
 fn head(
     n: Node,
     staff: &Staff,
@@ -484,15 +550,14 @@ fn head(
     state: &mut std::collections::BTreeMap<(usize, i16), i8>,
 ) -> Result<Head, String> {
     let step = text(n, "step");
-    if step.len() != 1 {
-        return Err("bad pitch".into());
-    }
+    let index = step_index(step)?;
     let octave = text(n, "octave")
         .parse::<u8>()
         .ok()
         .filter(|&v| v <= 9)
         .ok_or("bad octave")?;
-    let pitch = 7 * i16::from(octave) + "CDEFGAB".find(step).ok_or("bad pitch")? as i16;
+    // Diatonic steps from C0, not sounding MIDI pitches.
+    let pitch = 7 * i16::from(octave) + index as i16;
     let top = match staff.clef {
         0xe062 => 24,
         0xe064 => 17,
@@ -501,20 +566,18 @@ fn head(
         0xe052 => 25,
         0xe053 => 39,
         _ => 32,
-    } + 2 * (5 - i16::from(staff.line));
+    } + 2 * (i16::from(staff.lines) - i16::from(staff.line));
     let tie = span(n, &[if has(n, "tied") { "tied" } else { "tie" }]);
-    let alter = match text(n, "alter") {
-        "" => 0,
-        s => s.parse::<i8>().map_err(|_| "unsupported alteration")?,
-    };
-    let order = if staff.key < 0 { "BEADGCF" } else { "FCGDAEB" };
-    let key = if order[..staff.key.unsigned_abs() as usize].contains(step) {
-        staff.key.signum()
-    } else {
-        0
-    };
+    let alter = alteration(text(n, "alter"))?;
+    let key = staff.alter(index);
     let old = state.insert((j, pitch), alter).unwrap_or(key);
     let accidental = match text(n, "accidental") {
+        "quarter-flat" => Some(0xe280),
+        "three-quarters-flat" => Some(0xe281),
+        "quarter-sharp" => Some(0xe282),
+        "three-quarters-sharp" => Some(0xe283),
+        "koron" => Some(0xe460),
+        "sori" => Some(0xe461),
         "slash-flat" => Some(0xe442),
         "double-slash-flat" => Some(0xe440),
         "slash-sharp" => Some(0xe447),
@@ -524,12 +587,16 @@ fn head(
         "double-sharp" => Some(0xe263),
         "flat-flat" => Some(0xe264),
         "" if old == alter || tie.1 => None,
-        "" if (-2..=2).contains(&alter) => {
-            Some([0xe264, 0xe260, 0xe261, 0xe262, 0xe263][(alter + 2) as usize])
-        }
+        "" => Some(accidental(alter)),
         _ => return Err("unsupported accidental".into()),
     };
     Ok(Head {
+        pitch: Some(Pitch {
+            step: index,
+            octave,
+            alter,
+        }),
+        color: None,
         id: n.attribute("id").unwrap_or("").into(),
         y: f32::from(top - pitch) * 0.5,
         accidental,

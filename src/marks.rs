@@ -2,15 +2,19 @@ use super::{musicxml::text, spacing::text_width, *};
 use roxmltree::Node;
 use std::collections::BTreeMap;
 
-fn harmony(n: Node) -> String {
+impl Mark {
+    pub fn width(&self, size: f32) -> f32 {
+        self.text
+            .lines()
+            .map(|s| text_width(s, size))
+            .fold(0., f32::max)
+    }
+}
+
+fn harmony(n: Node, numbers: Option<Staff>) -> String {
     if text(n, "kind") == "none" {
         return "N.C.".into();
     }
-    let acc = |tag| match text(n, tag) {
-        "-1" => "♭",
-        "1" => "♯",
-        _ => "",
-    };
     let k = n.children().find(|k| k.has_tag_name("kind")).unwrap_or(n);
     let symbols = k.attribute("use-symbols") == Some("yes");
     let kind = match text(n, "kind") {
@@ -46,9 +50,28 @@ fn harmony(n: Node) -> String {
     } else {
         k.attribute("text").unwrap_or(kind[0])
     };
-    let mut s = format!("{}{}{kind}", text(n, "root-step"), acc("root-alter"));
+    let name = |tag, alter| {
+        let step = text(n, tag);
+        let Ok(i) = musicxml::step_index(step) else {
+            return step.to_owned();
+        };
+        let Ok(a) = musicxml::alteration(text(n, alter)) else {
+            return format!("{step}?");
+        };
+        match numbers {
+            Some(staff) => staff.degree(i, a, true),
+            None => views::pitch_name(i, a),
+        }
+    };
+    let root = if text(n, "root-step").is_empty() {
+        text(n, "numeral-root").into()
+    } else {
+        name("root-step", "root-alter")
+    };
+    let mut s = format!("{root}{kind}");
     if !text(n, "bass-step").is_empty() {
-        s.push_str(&format!("/{}{}", text(n, "bass-step"), acc("bass-alter")));
+        s.push('/');
+        s.push_str(&name("bass-step", "bass-alter"));
     }
     s
 }
@@ -67,11 +90,40 @@ pub fn read(
             time,
             kind: kind.into(),
             text: s,
+            nashville: None,
             below,
         })
     };
+    if n.has_tag_name("figured-bass") {
+        let sign = |s| match s {
+            "sharp" => "♯",
+            "flat" => "♭",
+            "natural" => "♮",
+            "slash" => "/",
+            "backslash" => "\\",
+            "cross" => "+",
+            "double-sharp" => "𝄪",
+            "flat-flat" => "𝄫",
+            _ => s,
+        };
+        let stack = n
+            .children()
+            .filter(|e| e.has_tag_name("figure"))
+            .map(|f| {
+                format!(
+                    "{}{}{}",
+                    sign(text(f, "prefix")),
+                    text(f, "figure-number"),
+                    sign(text(f, "suffix"))
+                )
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        add("figures", stack, true);
+        return;
+    }
     if n.has_tag_name("harmony") {
-        let name = harmony(n);
+        let name = harmony(n, None);
         if let Ok(count @ 2..=12) = text(n, "frame-strings").parse::<usize>() {
             let mut frets = vec![-1; count];
             for h in n.descendants().filter(|a| a.has_tag_name("frame-note")) {
@@ -89,17 +141,17 @@ pub fn read(
             .children()
             .filter(|c| c.is_comment())
             .find_map(|c| c.text()?.strip_prefix("ss-nashville "))
-            .map(str::to_owned)
-            .unwrap_or(name);
-        add(
-            if n.attribute("type") == Some("implied") {
-                "implied"
-            } else {
-                "harmony"
-            },
-            label,
-            false,
-        );
+            .map(str::to_owned);
+        let implied = n.attribute("type") == Some("implied");
+        b.marks.push(Mark {
+            staff,
+            time,
+            kind: if implied { "implied" } else { "harmony" }.into(),
+            // An explicit Nashville label overrides both views.
+            nashville: label.is_none().then(|| harmony(n, Some(b.staves[staff]))),
+            text: label.unwrap_or(name),
+            below: false,
+        });
         return;
     }
     for e in n
@@ -225,10 +277,29 @@ impl Page {
             } else {
                 None
             };
-            let w = dynamic_width.unwrap_or_else(|| text_width(s, 1.75).max(2.));
+            let w = dynamic_width
+                .unwrap_or_else(|| m.width(if self.large_print { 1.85 } else { 1.75 }).max(2.));
             let x = cx.min(right - w / 2.).max(left + w / 2.);
-            let y = sky.edge(x - w / 2., x + w / 2., m.below) + if m.below { 2. } else { -1. };
+            let below = match m.kind.as_str() {
+                "dynamics" if self.large_print => true,
+                "fingering" if self.large_print => false,
+                _ => m.below,
+            };
+            let y = sky.edge(x - w / 2., x + w / 2., below) + if below { 2. } else { -1. };
             match m.kind.as_str() {
+                "figures" => {
+                    for (i, line) in s.lines().enumerate() {
+                        self.caption(
+                            cx,
+                            y + i as f32 * if self.large_print { 2.6 } else { 2. },
+                            line,
+                            1.5,
+                            "figures",
+                        );
+                    }
+                }
+                "wind" => self.caption(cx, y, s, 1.4, "wind"),
+                "name" => self.caption(cx, y, s, 1.4, "name"),
                 "harmony" => self.caption(x, harmony_y, s, 1.7, "harm"),
                 "implied" => self.caption(x, harmony_y, s, 1.7, "harm implied"),
                 "effect" => self.caption(x, y, s, 1.55, "technique"),

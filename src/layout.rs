@@ -5,6 +5,16 @@ use super::{
 };
 use std::collections::BTreeMap;
 
+impl Staff {
+    pub fn clef_y(self) -> f32 {
+        if self.clef == 0xe069 {
+            self.height() / 2.
+        } else {
+            f32::from(self.lines) - f32::from(self.line)
+        }
+    }
+}
+
 impl Item {
     /// Conservative ink bounds, [left, top, right, bottom] in staff spaces.
     pub fn bounds(&self) -> [f32; 4] {
@@ -18,6 +28,10 @@ impl Item {
                     dx.max(0.) + h,
                     dy.max(0.) + h,
                 ]
+            }
+            Shape::Digit { text, .. } => {
+                let w = text_width(text, 2.) / 2.;
+                [-w, -1.3, w, 1.3]
             }
             Shape::Fret { text, .. } => {
                 let w = tab::half_width(text);
@@ -39,10 +53,15 @@ impl Item {
     }
 }
 impl Page {
-    fn put(&mut self, x: f32, y: f32, shape: Shape) {
+    pub(super) fn put(&mut self, x: f32, y: f32, shape: Shape) {
         self.items.push(Item { x, y, shape });
     }
     pub(super) fn line(&mut self, x: f32, y: f32, dx: f32, dy: f32, weight: f32) {
+        let weight = if self.large_print {
+            weight.max(0.19)
+        } else {
+            weight
+        };
         self.put(x, y, Shape::Line { dx, dy, weight });
     }
     pub(super) fn glyph(&mut self, x: f32, y: f32, code: u16, scale: f32, id: &str) {
@@ -51,6 +70,7 @@ impl Page {
             y,
             Shape::Glyph {
                 code,
+                color: None,
                 scale,
                 id: id.into(),
             },
@@ -66,7 +86,11 @@ impl Page {
                 y,
                 Shape::Text {
                     text: text.into(),
-                    size,
+                    size: if self.large_print {
+                        size.max(1.85)
+                    } else {
+                        size
+                    },
                     role,
                 },
             );
@@ -183,27 +207,70 @@ impl Page {
         y + 2.
     }
     fn barline(&mut self, x: f32, style: &str, height: f32) {
+        if style == "none" {
+            return;
+        }
+        let (y, height) = if height == 0. {
+            (-1., 2.)
+        } else {
+            (0., height)
+        };
         let dir = if style == "start" { 1. } else { -1. };
         if matches!(style, "start" | "repeat") {
             for d in [height / 2. - 0.5, height / 2. + 0.5] {
-                self.put(x + dir * 1.45, d, Shape::Dot);
+                self.put(x + dir * 1.45, y + d, Shape::Dot);
             }
         }
         let heavy = matches!(style, "start" | "repeat" | "light-heavy");
         if heavy || style == "light-light" {
-            self.line(x + dir * 0.8, 0., 0., height, 0.16);
+            self.line(x + dir * 0.8, y, 0., height, 0.16);
         }
-        self.line(x, 0., 0., height, if heavy { 0.5 } else { 0.16 });
+        self.line(x, y, 0., height, if heavy { 0.5 } else { 0.16 });
     }
     fn staff(&mut self, s: Staff, left: f32, right: f32) {
         if s.strings > 0 {
             self.glyph(left + 0.35, s.height() / 2., s.clef, 1., "");
             return;
         }
-        for l in 0..5 {
+        if s.chart() {
+            self.barline(left, "", 4.);
+            return;
+        }
+        if s.mode == NotationMode::Jianpu {
+            let i = s.tonic();
+            self.caption(
+                left + 2.6,
+                2.6,
+                &format!("1={}", views::pitch_name(i, s.alter(i))),
+                1.6,
+                "tonic",
+            );
+            return;
+        }
+        for l in 0..s.lines {
             self.line(left, l as f32, right - left, 0., font::STAFFLINE);
         }
-        self.glyph(left + 0.5, (5 - s.line) as f32, s.clef, 1., "");
+        let cy = s.clef_y();
+        let clef = match (s.mode, s.clef) {
+            (NotationMode::Chant, 0xe05c) => 0xe906,
+            (NotationMode::Chant, 0xe062) => 0xe902,
+            _ => s.clef,
+        };
+        self.glyph(left + 0.5, cy, clef, 1., "");
+        let mut x = left + 3.9;
+        for (i, a) in s.custom.iter().enumerate() {
+            if let Some(a) = a {
+                let base = match s.clef {
+                    0xe05c => 0,
+                    0xe062 => 3,
+                    _ => 4,
+                };
+                let y = (2. * cy + 7. + base as f32 - i as f32).rem_euclid(7.) / 2.;
+                let g = musicxml::accidental(*a);
+                self.glyph(x, y, g, 1., "");
+                x += font::glyph(g).0 + 0.3;
+            }
+        }
         let (code, steps) = if s.key < 0 {
             (0xe260, [2., 0.5, 2.5, 1., 3., 1.5, 3.5])
         } else {
@@ -254,16 +321,12 @@ impl Measure<'_> {
 impl Score {
     /// Paginate in staff spaces. A system that cannot fit expands the page.
     pub fn layout(&self, width: f32, height: f32) -> Vec<Page> {
-        self.pages(width, height, None)
+        self.layout_with(width, height, &LayoutOptions::default())
     }
 
     /// One tightly cropped, untitled image with a fixed maximum number of bars per line.
     pub fn excerpt(&self, width: f32, bars_per_line: usize) -> Page {
-        let mut p = self
-            .pages(width, f32::MAX, Some(bars_per_line.max(1)))
-            .remove(0);
-        p.height = p.systems.last().unwrap().1 + 0.6;
-        p
+        self.excerpt_with(width, bars_per_line, &LayoutOptions::default())
     }
 
     /// Keep the first `bars` printed bars, always retaining at least one.
@@ -271,9 +334,18 @@ impl Score {
         self.bars.truncate(bars.max(1));
     }
 
-    fn pages(&self, width: f32, height: f32, fixed: Option<usize>) -> Vec<Page> {
+    pub(super) fn pages(
+        &self,
+        width: f32,
+        height: f32,
+        fixed: Option<usize>,
+        large_print: bool,
+    ) -> Vec<Page> {
+        let scale = if large_print { 1.5 } else { 1. };
+        let (width, height) = (width / scale, height / scale);
         let (width, height) = (width.clamp(32., 4096.).max(32.), height.max(24.));
         let blank = || Page {
+            large_print,
             width,
             height,
             ..Default::default()
@@ -282,7 +354,7 @@ impl Score {
         let mut pages = vec![];
         let mut y = if fixed.is_none() { p.header(self) } else { 0.6 };
         let mut carry: Vec<_> = self.names.iter().map(|_| Carry::default()).collect();
-        let spacing: Vec<_> = self.bars.iter().map(Bar::spacing).collect();
+        let spacing: Vec<_> = self.bars.iter().map(|b| b.spacing(large_print)).collect();
         let room = |names: &[String]| {
             if self.bars[0].ids.len() > 1 {
                 names
@@ -298,9 +370,18 @@ impl Score {
         let indent = room(&self.names);
         let later = room(&self.short);
         let next = match fixed {
-            Some(limit) => (0..self.bars.len())
-                .map(|i| i.saturating_add(limit).min(self.bars.len()))
-                .collect(),
+            Some(limit) => {
+                // Only scan from actual line starts, even when the whole score fits on one line.
+                let mut next = vec![0; self.bars.len()];
+                let mut start = 0;
+                for run in self.bars.chunk_by(|a, b| a.staves == b.staves) {
+                    for line in run.chunks(limit) {
+                        next[start] = start + line.len();
+                        start += line.len();
+                    }
+                }
+                next
+            }
             None => spacing::breaks(&self.bars, &spacing, width - 6. - later, indent - later),
         };
         let mut start = 0;
@@ -320,7 +401,10 @@ impl Score {
             {
                 tension = 1.;
             }
-            let mut row = Page::default();
+            let mut row = Page {
+                large_print,
+                ..Page::default()
+            };
             let mut measures = vec![];
             for i in start..end {
                 let bar = &self.bars[i];
@@ -339,7 +423,10 @@ impl Score {
             let mut base = 0.;
             let mut bases = vec![];
             for (j, state) in carry.iter_mut().enumerate() {
-                let mut staff = Page::default();
+                let mut staff = Page {
+                    large_print,
+                    ..Page::default()
+                };
                 staff.staff(first.staves[j], left, x);
                 if left > 3. {
                     let name = if start == 0 {
@@ -355,22 +442,24 @@ impl Score {
                 staff.groups.push((0, staff.items.len(), s.key, s.strings));
                 if let Some(prev) = previous {
                     let ensemble = first.ids.len() > 1 && fixed.is_none();
-                    base += prev.gap(&sky).max(if ensemble { 13. } else { 9. });
+                    base += prev.gap(&sky).max(if ensemble { 13. } else { 9. })
+                        + if large_print { 1.5 } else { 0. };
                 }
                 previous = Some(sky);
                 bases.push(base);
                 row.append(staff, base);
             }
-            let span = base + first.staves.last().unwrap().height();
+            let span = (base + first.staves.last().unwrap().height()).max(1.);
             if bases.len() > 1 {
                 row.line(left, 0., 0., span, 0.18);
             }
             for (j, pair) in bases.windows(2).enumerate() {
                 if first.staves[j].grand {
-                    let height = pair[1] - pair[0] + 4.;
-                    row.glyph(left - 1.6, pair[1] + 4., 0xe000, height / 4., "");
+                    let bottom = pair[1] + first.staves[j + 1].height();
+                    let top = pair[0] + first.staves[j].height();
+                    row.glyph(left - 1.6, bottom, 0xe000, (bottom - pair[0]) / 4., "");
                     for m in &measures {
-                        row.line(m.right, pair[0] + 4., 0., height - 8., 0.16);
+                        row.line(m.right, top, 0., pair[1] - top, 0.16);
                     }
                 }
             }
@@ -453,10 +542,10 @@ impl Page {
         for m in row {
             let b = m.bar;
             for &(staff, time, change) in &b.clefs {
-                if staff == j {
+                if staff == j && s.mode != NotationMode::Jianpu {
                     let col = &m.columns.x[&time];
                     let x = m.left + col.clef + col.spring * m.tension;
-                    self.glyph(x, (5 - change.line) as f32, change.clef, 0.75, "");
+                    self.glyph(x, change.clef_y(), change.clef, 0.75, "");
                 }
             }
             if let Some(meter) = b.meter {
@@ -479,9 +568,9 @@ impl Page {
             if b.rests > 1 {
                 let x = m.left + b.meter_width() + 0.65;
                 let w = m.right - x - 0.65;
-                self.line(x, 2., w, 0., 0.9);
+                self.line(x, s.height() / 2., w, 0., 0.9);
                 for e in [x, x + w] {
-                    self.line(e, 1., 0., 2., 0.14);
+                    self.line(e, s.height() / 2. - 1., 0., 2., 0.14);
                 }
                 self.label(x + w / 2., -0.55, &b.rests.to_string(), 1.7);
             }
@@ -491,13 +580,19 @@ impl Page {
             }
             for mark in &b.marks {
                 if mark.staff == j {
-                    directions.push((m.at(mark.time), mark));
+                    if s.chart() && matches!(mark.kind.as_str(), "harmony" | "implied") {
+                        self.caption(m.at(mark.time), 2.75, &mark.text, 2.2, "harm");
+                    } else {
+                        directions.push((m.at(mark.time), mark));
+                    }
                 }
             }
             for group in groups(&b.notes) {
                 for (i, n) in group.iter().enumerate().filter(|(_, a)| a.staff == j) {
                     let x = m.at(n.time) + n.dx;
-                    if s.strings > 0 {
+                    if s.mode == NotationMode::Jianpu {
+                        self.digits(n, x, s, carry);
+                    } else if s.strings > 0 {
                         let next = group.get(i + 1).map(|a| (m.at(a.time), a.value));
                         self.tab_note(n, x, s, next, carry);
                     } else {
@@ -535,7 +630,15 @@ impl Page {
         let from = self.items.len();
         let dotted = lyrics.iter().any(|v| v.3 != 0);
         for (x, verse, s, dots) in lyrics {
-            let y = baseline + verse as f32 * if dotted { 3.2 } else { 2. };
+            let y = baseline
+                + verse as f32
+                    * if dotted {
+                        3.2
+                    } else if self.large_print {
+                        2.6
+                    } else {
+                        2.
+                    };
             self.caption(x, y, s, 1.55, "verse");
             for i in 0..dots.unsigned_abs() {
                 let d = 0.35 * i as f32;
@@ -610,17 +713,23 @@ fn groups(mut notes: &[Note]) -> impl Iterator<Item = &[Note]> {
 impl Page {
     fn note(&mut self, i: usize, x: f32, group: &[Note], m: &Measure, carry: &mut Carry) {
         let n = &group[i];
-        let mut high = 4_f32;
+        let staff = m.bar.staves[n.staff];
+        let height = staff.height();
+        let mut high = height;
         let mut low = 0_f32;
         for h in group.iter().flat_map(|v| &v.heads) {
             high = high.min(h.y);
             low = low.max(h.y);
         }
-        let up = group[0].stem.unwrap_or(high + low > 4.);
+        let up = group[0].stem.unwrap_or(high + low > height);
         let dir = if up { -1. } else { 1. };
         let scale = n.scale();
         if n.heads.is_empty() {
-            let mut y = if n.value == 0 { 1. } else { 2. };
+            let mut y = if n.value == 0 {
+                (height / 2. - 1.).max(0.)
+            } else {
+                height / 2.
+            };
             if n.stem.is_some() {
                 y += dir * 1.5;
                 for h in m
@@ -654,10 +763,11 @@ impl Page {
             let symbol = h.symbol.unwrap_or(code);
             let half = font::glyph(symbol).0 * scale / 2.;
             let ledger = half + 0.36 * scale;
-            for l in 1..=(h.y - 2.).abs() as i32 - 2 {
+            let edge = h.y.clamp(0., height);
+            for l in 1..=(h.y - edge).abs() as i32 {
                 self.line(
                     cx - ledger,
-                    2. + (h.y - 2.).signum() * (2 + l) as f32,
+                    edge + (h.y - edge).signum() * l as f32,
                     2. * ledger,
                     0.,
                     font::LEGERLINE,
@@ -666,7 +776,16 @@ impl Page {
             if let Some(g) = h.accidental {
                 self.glyph(x + h.accidental_x, h.y, g, scale, "");
             }
-            self.glyph(cx - half, h.y, symbol, scale, &h.id);
+            self.put(
+                cx - half,
+                h.y,
+                Shape::Glyph {
+                    code: symbol,
+                    scale,
+                    id: h.id.clone(),
+                    color: h.color,
+                },
+            );
             for k in 0..n.dots {
                 self.put(
                     x + end + width / 2. + 0.5 + k as f32 * 0.52,
@@ -693,6 +812,9 @@ impl Page {
         }
         let cross = group.iter().any(|v| v.staff != n.staff);
         let mut over = high.min(0.) - 0.85;
+        if staff.mode == NotationMode::Chant {
+            return;
+        }
         if !cross && n.value > 0 && !n.heads.is_empty() && !m.bar.styles[n.staff].1 {
             let sx = x + stem_x(up) * scale;
             let sy = n
@@ -772,10 +894,17 @@ impl Page {
         for g in groups(&m.bar.notes) {
             let top = g.iter().map(|n| n.staff).min().unwrap();
             let bottom = g.iter().map(|n| n.staff).max().unwrap();
-            if top == bottom {
+            if top == bottom
+                || g.iter().any(|n| {
+                    matches!(
+                        m.bar.staves[n.staff].mode,
+                        NotationMode::Jianpu | NotationMode::Chant
+                    )
+                })
+            {
                 continue;
             }
-            let y = (bases[top] + 4. + bases[bottom]) / 2.;
+            let y = (bases[top] + m.bar.staves[top].height() + bases[bottom]) / 2.;
             let mut prev = None;
             for n in g {
                 let down = n.staff == top;
