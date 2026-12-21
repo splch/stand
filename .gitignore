@@ -1,0 +1,4 @@
+/target/
+/page-*.svg
+/output/
+__pycache__/
