@@ -1,5 +1,6 @@
 use super::*;
 use roxmltree::Node;
+use std::collections::BTreeMap;
 
 pub(super) fn text<'a>(node: Node<'a, '_>, tag: &str) -> &'a str {
     node.descendants()
@@ -19,23 +20,31 @@ pub(super) fn span(node: Node, tags: &[&str]) -> (bool, bool) {
     (at("start"), at("stop"))
 }
 
-fn note_value(n: Node, duration: f64, chord_value: Option<u16>) -> Result<u16, String> {
-    match text(n, "type") {
-        "breve" | "whole" => Ok(0),
-        "half" => Ok(1),
-        "quarter" => Ok(2),
-        "eighth" => Ok(3),
-        "16th" => Ok(4),
-        "32nd" => Ok(5),
-        "64th" => Ok(6),
-        "128th" => Ok(7),
-        "256th" => Ok(8),
-        "" if let Some(value) = chord_value => Ok(value),
-        "" if duration >= 3. && has(n, "rest") => Ok(0),
-        "" if duration > 0. => Ok((2. - duration.log2()).round().clamp(0., 8.) as u16),
-        "" if has(n, "grace") => Ok(3),
-        "" if has(n, "rest") => Ok(0),
-        _ => Err("unsupported note value".into()),
+// Each step halves the duration. A whole note is zero.
+pub(super) fn value(name: &str) -> Option<i8> {
+    [
+        "maxima", "long", "breve", "whole", "half", "quarter", "eighth", "16th", "32nd", "64th",
+        "128th", "256th", "512th", "1024th",
+    ]
+    .iter()
+    .position(|&v| v == name)
+    .map(|i| i as i8 - 3)
+}
+
+fn inherited<'a>(n: Node<'a, '_>, first: Node<'a, '_>, tag: &str) -> &'a str {
+    match text(n, tag) {
+        "" if n != first => text(first, tag),
+        s => s,
+    }
+}
+
+fn note_value(n: Node, first: Node, duration: f64) -> Result<i8, String> {
+    match inherited(n, first, "type") {
+        "" if duration >= 3. && has(first, "rest") => Ok(0),
+        "" if duration > 0. => Ok((2. - duration.log2()).round().clamp(-3., 10.) as i8),
+        "" if has(first, "grace") => Ok(3),
+        "" if has(first, "rest") => Ok(0),
+        name => value(name).ok_or_else(|| format!("unsupported note value '{name}'")),
     }
 }
 
@@ -52,6 +61,166 @@ fn octave_dots(lyric: Node) -> i8 {
         Ok(code @ 257..=260) => (code - 256) as i8,
         Ok(code @ 513..=516) => -((code - 512) as i8),
         _ => 0,
+    }
+}
+
+fn number(n: Node) -> u8 {
+    n.attribute("number")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(1)
+}
+
+fn side(n: Node) -> Option<f32> {
+    match n.attribute("placement").or(n.attribute("orientation")) {
+        Some("above" | "over") => Some(-1.),
+        Some("below" | "under") => Some(1.),
+        _ => None,
+    }
+}
+
+fn beams(n: Node) -> [Beam; 8] {
+    let mut levels = [Beam::None; 8];
+    for beam in n.children().filter(|e| e.has_tag_name("beam")) {
+        let i = number(beam) as usize;
+        if !(1..=8).contains(&i) {
+            continue;
+        }
+        levels[i - 1] = match beam.text().unwrap_or("").trim() {
+            "begin" => Beam::Begin,
+            "continue" => Beam::Continue,
+            "end" => Beam::End,
+            "forward hook" => Beam::Forward,
+            "backward hook" => Beam::Backward,
+            _ => Beam::None,
+        };
+    }
+    levels
+}
+
+// Ignore invalid rest positions. Invalid pitches still fail to parse.
+fn rest_position(n: Node, staff: Staff) -> Option<f32> {
+    let rest = n.children().find(|c| c.has_tag_name("rest"))?;
+    let step = step_index(text(rest, "display-step")).ok()? as i16;
+    let octave = text(rest, "display-octave")
+        .parse::<u8>()
+        .ok()
+        .filter(|&o| o <= 9)?;
+    Some(f32::from(staff.top_pitch() - 7 * i16::from(octave) - step) / 2.)
+}
+
+struct Chord<'a, 'input> {
+    first: Node<'a, 'input>,
+    duration: f64,
+    onset: u32,
+    start: usize,
+}
+
+impl Note {
+    fn read(
+        n: Node,
+        chord: &Chord,
+        staff: usize,
+        voice: u32,
+        state: Staff,
+    ) -> Result<Self, String> {
+        let first = chord.first;
+        let stem = inherited(n, first, "stem");
+        let grace = first.children().find(|c| c.has_tag_name("grace"));
+        let marks = [
+            ("down-bow", 0xe610),
+            ("up-bow", 0xe612),
+            ("tenuto", 0xe4a4),
+            ("strong-accent", 0xe4ac),
+            ("trill-mark", 0xe566),
+            ("turn", 0xe567),
+            ("fermata", 0xe4c0),
+            ("mordent", 0xe56d),
+            ("inverted-mordent", 0xe56c),
+            ("accent", 0xe4a0),
+            ("staccato", 0xe4a2),
+        ]
+        .into_iter()
+        .filter_map(|(tag, code)| has(n, tag).then_some(code))
+        .collect();
+
+        Ok(Self {
+            id: n.attribute("id").unwrap_or("").into(),
+            staff,
+            voice,
+            time: chord.onset,
+            value: note_value(n, first, chord.duration)?,
+            stem: match stem {
+                "up" => Some(true),
+                "down" => Some(false),
+                _ => None,
+            },
+            stemless: stem == "none",
+            beams: beams(if n != first && has(n, "beam") {
+                n
+            } else {
+                first
+            }),
+            dots: first.children().filter(|d| d.has_tag_name("dot")).count(),
+            grace: grace.is_some(),
+            grace_slash: grace.is_some_and(|c| c.attribute("slash") == Some("yes")),
+            rest_y: rest_position(n, state),
+            marks,
+            tuplet: if span(n, &["tuplet"]).0 {
+                text(n, "actual-notes").into()
+            } else {
+                String::new()
+            },
+            ..Self::default()
+        })
+    }
+
+    fn notations(&mut self, n: Node) {
+        for e in n.descendants().filter(Node::is_element) {
+            match e.tag_name().name() {
+                "slur" | "glissando" if matches!(e.attribute("type"), Some("start" | "stop")) => {
+                    self.spans.push(Span {
+                        number: number(e),
+                        start: e.attribute("type") == Some("start"),
+                        side: side(e),
+                        glissando: e.has_tag_name("glissando"),
+                    })
+                }
+                "tremolo" => {
+                    self.tremolo = e.text().unwrap_or("").parse::<u8>().unwrap_or(0).min(8)
+                }
+                "arpeggiate" => {
+                    self.arpeggio = Some(match e.attribute("direction") {
+                        Some("down") => 1,
+                        Some("up") => -1,
+                        _ => 0,
+                    })
+                }
+                _ => (),
+            }
+        }
+    }
+}
+
+impl Meter {
+    fn read(time: Node) -> Option<Self> {
+        let mut groups = vec![];
+        for beats in time.children().filter(|e| e.has_tag_name("beats")) {
+            let unit = beats.next_sibling_element()?.text()?.trim();
+            let beats = beats.text()?.replace(' ', "");
+            let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+            if !digits(unit) || !beats.split('+').all(digits) {
+                return None;
+            }
+            groups.push((beats, unit.to_owned()));
+        }
+        if let [(beats, unit)] = groups.as_slice() {
+            match (time.attribute("symbol"), beats.as_str(), unit.as_str()) {
+                (Some("common"), "4", "4") => return Some(Self::Symbol(0xe08a)),
+                (Some("cut"), "2", "2") => return Some(Self::Symbol(0xe08b)),
+                _ => (),
+            }
+        }
+        (!groups.is_empty()).then_some(Self::Numbers(groups))
     }
 }
 
@@ -76,10 +245,13 @@ impl Score {
     pub fn parse(xml: &str) -> Result<Self, String> {
         let opts = roxmltree::ParsingOptions {
             allow_dtd: true,
-            nodes_limit: 2_000_000,
+            nodes_limit: 3_000_000,
             ..Default::default()
         };
-        let doc = roxmltree::Document::parse_with_options(xml, opts).map_err(|e| e.to_string())?;
+        let doc = roxmltree::Document::parse_with_options(xml, opts).map_err(|e| match e {
+            roxmltree::Error::NodesLimitReached => "MusicXML exceeds 3 million nodes".into(),
+            _ => e.to_string(),
+        })?;
         let root = doc.root_element();
         if !root.has_tag_name("score-partwise") {
             return Err("expected score-partwise".into());
@@ -125,6 +297,8 @@ impl Score {
             let mut staves = vec![
                 Staff {
                     clef: 0xe050,
+                    hide_clef: false,
+                    hide_key: false,
                     lines: 5,
                     minor: false,
                     custom: [None; 7],
@@ -146,7 +320,7 @@ impl Score {
                 .max()
                 .unwrap_or(0)
                 .min(12);
-            let drums: std::collections::BTreeMap<_, _> = name
+            let drums: BTreeMap<_, _> = name
                 .into_iter()
                 .flat_map(|n| n.descendants())
                 .filter(|n| n.has_tag_name("midi-instrument"))
@@ -162,6 +336,7 @@ impl Score {
                 .collect();
             let mut styles = vec![(0, false); count];
             let mut octaves = vec![0.; count];
+            let mut voices = BTreeMap::new();
             let mut divisions = 1.0;
             let mut measures = 0;
             for (i, m) in part
@@ -179,11 +354,11 @@ impl Score {
                         .unwrap_or_else(|| format!("p{p}m{i}")),
                 );
                 measures += 1;
-                let (mut t, mut prev) = (0.0_f64, 0);
+                let mut t = 0.0_f64;
                 b.staves.extend(&staves);
-                let mut chord_start = b.notes.len();
+                let mut lead = None;
                 let mut figure_offset = 0.;
-                let mut alterations = std::collections::BTreeMap::new();
+                let mut alterations = BTreeMap::new();
                 for n in m.children().filter(Node::is_element) {
                     let dt = text(n, "duration").parse::<u32>().unwrap_or(0) as f64 / divisions;
                     match n.tag_name().name() {
@@ -213,24 +388,27 @@ impl Score {
                                 let minor = text(key, "mode") == "minor";
                                 for (i, s) in staves.iter_mut().enumerate() {
                                     if target.is_none_or(|j| j == i + 1) {
+                                        s.hide_key = key.attribute("print-object") == Some("no");
                                         s.key = fifths;
                                         s.minor = minor;
                                         s.custom = custom;
                                     }
                                 }
                             }
-                            if let (Ok(a), Ok(d)) =
-                                (text(n, "beats").parse(), text(n, "beat-type").parse())
-                            {
-                                let symbol = n
-                                    .children()
-                                    .find(|c| c.has_tag_name("time"))
-                                    .and_then(|c| c.attribute("symbol"));
-                                b.meter = Some(match (symbol, a, d) {
-                                    (Some("common"), 4, 4) => Meter::Symbol(0xe08a),
-                                    (Some("cut"), 2, 2) => Meter::Symbol(0xe08b),
-                                    _ => Meter::Numbers(a, d),
-                                });
+                            for time in n.children().filter(|c| {
+                                c.has_tag_name("time") && c.attribute("print-object") != Some("no")
+                            }) {
+                                let Some(meter) = Meter::read(time) else {
+                                    continue;
+                                };
+                                let target = time
+                                    .attribute("number")
+                                    .and_then(|v| v.parse::<usize>().ok());
+                                for j in 0..count {
+                                    if target.is_none_or(|k| k == j + 1) {
+                                        b.meters.push((offset + j, meter.clone()));
+                                    }
+                                }
                             }
                             for c in n.children().filter(|c| c.has_tag_name("clef")) {
                                 let j = c
@@ -241,6 +419,7 @@ impl Score {
                                 let s = staves
                                     .get_mut(j.wrapping_sub(1))
                                     .ok_or("invalid clef staff")?;
+                                s.hide_clef = c.attribute("print-object") == Some("no");
                                 s.line = text(c, "line").parse().unwrap_or(2).clamp(1, 5);
                                 s.clef = match (text(c, "sign"), text(c, "clef-octave-change")) {
                                     ("G", "-1") => 0xe052,
@@ -304,8 +483,15 @@ impl Score {
                                 b.staves[offset..].copy_from_slice(&staves);
                             }
                         }
-                        "backup" => t -= dt,
-                        "forward" => t += dt,
+                        "backup" => {
+                            lead = None;
+                            t = (t - dt).max(0.);
+                        }
+                        "forward" => {
+                            lead = None;
+                            t += dt;
+                            b.duration = b.duration.max(ticks(t));
+                        }
                         "barline" if p == 0 => {
                             for e in n.children().filter(Node::is_element) {
                                 match e.tag_name().name() {
@@ -317,14 +503,13 @@ impl Score {
                                         if let Some(times) =
                                             e.attribute("times").filter(|s| *s != "2")
                                         {
-                                            b.marks.push(Mark {
-                                                staff: 0,
-                                                time: u32::MAX,
-                                                kind: "words".into(),
-                                                text: format!("×{times}"),
-                                                nashville: None,
-                                                below: false,
-                                            });
+                                            b.marks.push(Mark::new(
+                                                0,
+                                                u32::MAX,
+                                                "words",
+                                                format!("×{times}"),
+                                                false,
+                                            ));
                                         }
                                     }
                                     "bar-style" if n.attribute("location") != Some("left") => {
@@ -359,12 +544,18 @@ impl Score {
                         }
                         "note" => {
                             figure_offset = 0.;
-                            let chord = has(n, "chord");
-                            if !chord {
-                                chord_start = b.notes.len();
-                                prev = ticks(t);
+                            // Hidden heads still set the onset and advance the cursor.
+                            if !has(n, "chord") {
+                                lead = Some(Chord {
+                                    first: n,
+                                    duration: dt,
+                                    onset: ticks(t),
+                                    start: b.notes.len(),
+                                });
                                 t += dt;
+                                b.duration = b.duration.max(ticks(t));
                             }
+                            let chord = lead.as_ref().ok_or("orphan chord")?;
                             if n.attribute("print-object") == Some("no") {
                                 continue;
                             }
@@ -376,73 +567,33 @@ impl Score {
                                 return Err("invalid note staff".into());
                             }
                             let staff_index = offset + j;
-                            let staff = b.staff_at(staff_index, prev);
+                            let staff = b.staff_at(staff_index, chord.onset);
                             if styles[j].0 != 0 {
                                 continue;
                             }
                             if staff.strings > 0 || staves.iter().all(|s| s.strings == 0) {
-                                tab::effects(n, b, staff_index, prev);
+                                tab::effects(n, b, staff_index, chord.onset);
                             }
-                            let voice = text(n, "voice").parse().unwrap_or(1);
-                            // Group chord heads by staff and voice.
-                            if chord && chord_start == b.notes.len() {
-                                return Err("orphan chord".into());
-                            }
-                            let index = b.notes[chord_start..]
-                                .iter()
-                                .position(|a| a.staff == staff_index && a.voice == voice)
-                                .map_or(b.notes.len(), |i| chord_start + i);
-                            if index == b.notes.len() {
-                                let chord_value = chord.then(|| b.notes[chord_start].value);
-                                let value = note_value(n, dt, chord_value)?;
-                                let marks = [
-                                    ("down-bow", 0xe610),
-                                    ("up-bow", 0xe612),
-                                    ("tenuto", 0xe4a4),
-                                    ("strong-accent", 0xe4ac),
-                                    ("trill-mark", 0xe566),
-                                    ("turn", 0xe567),
-                                    ("fermata", 0xe4c0),
-                                    ("mordent", 0xe56d),
-                                    ("inverted-mordent", 0xe56c),
-                                    ("accent", 0xe4a0),
-                                    ("staccato", 0xe4a2),
-                                ]
-                                .into_iter()
-                                .filter_map(|(tag, code)| has(n, tag).then_some(code))
-                                .collect();
-                                b.notes.push(Note {
-                                    id: n.attribute("id").unwrap_or("").into(),
-                                    staff: staff_index,
+                            let id = match inherited(n, chord.first, "voice") {
+                                "" => "1",
+                                id => id,
+                            };
+                            let next = voices.len() as u32;
+                            let voice = *voices.entry(id).or_insert(next);
+                            let note = match b.notes[chord.start..]
+                                .iter_mut()
+                                .find(|a| a.staff == staff_index && a.voice == voice)
+                            {
+                                Some(note) => note,
+                                None => b.notes.push_mut(Note::read(
+                                    n,
+                                    chord,
+                                    staff_index,
                                     voice,
-                                    time: prev,
-                                    value,
-                                    heads: vec![],
-                                    stem: match text(n, "stem") {
-                                        "up" => Some(true),
-                                        "down" => Some(false),
-                                        _ => None,
-                                    },
-                                    beam: text(n, "beam").into(),
-                                    dots: n.children().filter(|d| d.has_tag_name("dot")).count(),
-                                    grace: has(n, "grace"),
-                                    slur: span(n, &["slur"]),
-                                    marks,
-                                    lyrics: vec![],
-                                    dx: 0.,
-                                    breve: text(n, "type") == "breve",
-                                    grace_slash: n.children().any(|c| {
-                                        c.has_tag_name("grace")
-                                            && c.attribute("slash") == Some("yes")
-                                    }),
-                                    tuplet: if span(n, &["tuplet"]).0 {
-                                        text(n, "actual-notes").into()
-                                    } else {
-                                        String::new()
-                                    },
-                                });
-                            }
-                            let note = &mut b.notes[index];
+                                    staff,
+                                )?),
+                            };
+                            note.notations(n);
                             for l in n.children().filter(|l| l.has_tag_name("lyric")) {
                                 let verse = l
                                     .attribute("number")
@@ -473,7 +624,9 @@ impl Score {
                                 } else {
                                     head(n, &staff, j, &mut alterations)?
                                 };
-                                h.y += octaves[j];
+                                if h.pitch.is_some() {
+                                    h.y += octaves[j];
+                                }
                                 h.symbol = match text(n, "notehead") {
                                     "x" => Some(0xe0a9),
                                     "circle-x" => Some(0xe0b3),
@@ -493,7 +646,6 @@ impl Score {
                         }
                         _ => (),
                     }
-                    b.duration = b.duration.max(ticks(t));
                 }
                 b.styles.extend(&styles);
                 if part.attribute("id").is_some_and(|id| id.ends_with("-tab")) && offset > 0 {
@@ -547,7 +699,7 @@ fn head(
     n: Node,
     staff: &Staff,
     j: usize,
-    state: &mut std::collections::BTreeMap<(usize, i16), i8>,
+    state: &mut BTreeMap<(usize, i16), i8>,
 ) -> Result<Head, String> {
     let step = text(n, "step");
     let index = step_index(step)?;
@@ -555,14 +707,24 @@ fn head(
         .parse::<u8>()
         .ok()
         .filter(|&v| v <= 9)
-        .ok_or("bad octave")?;
-    // Diatonic steps from C0, not sounding MIDI pitches.
-    let pitch = 7 * i16::from(octave) + index as i16;
-    let tie = span(n, &[if has(n, "tied") { "tied" } else { "tie" }]);
-    let alter = alteration(text(n, "alter"))?;
+        .ok_or_else(|| format!("bad octave '{}'", text(n, "octave")))?;
+    let pitch = Pitch {
+        step: index,
+        octave,
+        alter: alteration(text(n, "alter"))?,
+    };
+    let position = pitch.position();
+    let tag = if has(n, "tied") { "tied" } else { "tie" };
+    let tie = span(n, &[tag]);
+    let tied = n.descendants().find(|e| {
+        e.has_tag_name(tag) && e.attribute("type") == Some(if tie.0 { "start" } else { "stop" })
+    });
+    let alter = pitch.alter;
     let key = staff.alter(index);
-    let old = state.insert((j, pitch), alter).unwrap_or(key);
+    let old = state.insert((j, position), alter).unwrap_or(key);
     let accidental = match text(n, "accidental") {
+        "flat-up" => Some(0xe270),
+        "flat-down" => Some(0xe271),
         "quarter-flat" => Some(0xe280),
         "three-quarters-flat" => Some(0xe281),
         "quarter-sharp" => Some(0xe282),
@@ -582,14 +744,10 @@ fn head(
         _ => return Err("unsupported accidental".into()),
     };
     Ok(Head {
-        pitch: Some(Pitch {
-            step: index,
-            octave,
-            alter,
-        }),
+        pitch: Some(pitch),
         color: None,
         id: n.attribute("id").unwrap_or("").into(),
-        y: f32::from(staff.top_pitch() - pitch) * 0.5,
+        y: f32::from(staff.top_pitch() - position) * 0.5,
         accidental,
         dx: 0.,
         accidental_x: 0.,
@@ -597,6 +755,8 @@ fn head(
         slide: false,
         symbol: None,
         tie,
+        tie_number: tied.map_or(1, number),
+        tie_side: tied.and_then(side),
     })
 }
 

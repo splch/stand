@@ -34,13 +34,13 @@ impl Page {
         n: &Note,
         x: f32,
         s: Staff,
-        next: Option<(f32, u16)>,
+        beamed: bool,
         carry: &mut layout::Carry,
     ) {
         for h in &n.heads {
             if let Some(text) = &h.fret {
                 let string = (h.y / GAP).round() as i16;
-                let key = (n.voice, Some(string));
+                let key = Curve::Tie(n.voice, string, 1);
                 let x = x + h.dx;
                 let half = half_width(text);
                 let (left, right) = (x - half, x + half);
@@ -85,16 +85,10 @@ impl Page {
                 0.85,
                 &n.id,
             );
-        } else if n.value > 0 {
+        } else if n.has_stem() {
             self.line(x, base, 0., if n.value == 1 { 1.2 } else { 2.4 }, 0.13);
-            if n.value >= 3 {
-                if let Some((end, value)) = next {
-                    for k in 3..=n.value.min(value) {
-                        self.line(x, base + 2.2 - (k - 3) as f32 * 0.65, end - x, 0., 0.42);
-                    }
-                } else if n.beam.is_empty() {
-                    self.glyph(x - font::STEM / 2., base + 2.4, n.flag(false), 0.7, "");
-                }
+            if n.value >= 3 && !beamed {
+                self.glyph(x - font::STEM / 2., base + 2.4, n.flag(false), 0.7, "");
             }
         }
         for k in 0..n.dots {
@@ -149,6 +143,8 @@ pub fn fret(n: Node, s: Staff) -> Result<Head, String> {
         slide: n
             .descendants()
             .any(|c| c.has_tag_name("slide") && c.attribute("type") == Some("stop")),
+        tie_side: None,
+        tie_number: 1,
         tie: musicxml::span(n, &["tied", "tie", "hammer-on", "pull-off"]),
         accidental: None,
         dx: 0.,
@@ -184,6 +180,8 @@ pub fn unpitched(n: Node, key: Option<u8>) -> Head {
         y,
         fret: None,
         slide: false,
+        tie_side: None,
+        tie_number: 1,
         tie: (false, false),
         accidental: None,
         dx: 0.,
@@ -208,23 +206,22 @@ pub fn effects(n: Node, b: &mut Bar, staff: usize, time: u32) {
             "wavy-line" if start => "∿∿",
             "tied" if e.attribute("type") == Some("let-ring") => "let ring",
             "fingering" => {
-                b.marks.push(Mark {
+                b.marks.push(Mark::new(
                     staff,
                     time,
-                    kind: "fingering".into(),
-                    nashville: None,
-                    text: e.text().unwrap_or("").into(),
-                    below: e.attribute("placement") == Some("below"),
-                });
+                    "fingering",
+                    e.text().unwrap_or("").into(),
+                    e.attribute("placement") == Some("below"),
+                ));
                 continue;
             }
             "other-technical" | "pluck" => e.text().unwrap_or(""),
-            "tremolo" => match e.text() {
+            "tremolo" if b.staves[staff].strings > 0 => match e.text() {
                 Some("1") => "/",
                 Some("2") => "//",
                 _ => "///",
             },
-            "arpeggiate" => {
+            "arpeggiate" if b.staves[staff].strings > 0 => {
                 if e.attribute("direction") == Some("down") {
                     "↓"
                 } else {
@@ -279,13 +276,7 @@ fn add(b: &mut Bar, staff: usize, time: u32, label: &str) {
             .iter()
             .any(|m| m.staff == staff && m.time == time && m.text == label)
     {
-        b.marks.push(Mark {
-            staff,
-            time,
-            kind: "effect".into(),
-            nashville: None,
-            text: label.into(),
-            below: false,
-        });
+        b.marks
+            .push(Mark::new(staff, time, "effect", label.into(), false));
     }
 }

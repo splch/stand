@@ -13,6 +13,7 @@ from fontTools.pens.boundsPen import BoundsPen
 from fontTools.pens.roundingPen import RoundingPen
 from fontTools.pens.svgPathPen import SVGPathPen
 from fontTools.pens.t2CharStringPen import T2CharStringPen
+from fontTools.pens.transformPen import TransformPen
 from fontTools.svgLib.path import parse_path
 from ufoLib2 import Font
 
@@ -42,6 +43,22 @@ def master():
             right, left = joins
             glyph.appendAnchor(dict(name="stemUpSE", x=width, y=right))
             glyph.appendAnchor(dict(name="stemDownNW", x=0, y=left))
+    # Add flags to the quarter note for shorter metronome beats.
+    for level, value in enumerate(["16th", "32nd", "64th", "128th", "256th", "512th", "1024th"]):
+        g = font.newGlyph(f"metNote{value}Up")
+        g.unicode = 0xECA9 + 2 * level
+        g.width = 499
+        font["metNoteQuarterUp"].draw(g.getPen())
+        font[f"flag{value}Up"].draw(TransformPen(g.getPen(), (1, 0, 0, 1, 260, 836)))
+    for code, name, base, flip in [
+        (0xE4A1, "articAccentBelow", "articAccentAbove", 1),
+        (0xE4C1, "fermataBelow", "fermataAbove", -1),
+        (0xE568, "ornamentTurnInverted", "ornamentTurn", -1),
+    ]:
+        g = font.newGlyph(name)
+        g.unicode = code
+        g.width = font[base].width
+        font[base].draw(TransformPen(g.getPen(), (1, 0, 0, flip, 0, 0)))
     return font
 
 
@@ -83,8 +100,9 @@ def rust_source(font, metadata):
         right, left = -anchors["stemUpSE"][1], -anchors["stemDownNW"][1]
         rust.append(f"0x{font[name].unicode:x} => ({right}, {left}),")
     rust.append("_ => unreachable!(), }; if up {right} else {left} }")
+    rust.append("pub fn glyph(code: u16) -> (f32, &'static str, [f32;4]) { lookup(code).unwrap() }")
     rust.append('#[allow(clippy::approx_constant, reason = "measured bounds in staff spaces")]')
-    rust.append("pub fn glyph(code: u16) -> (f32, &'static str, [f32;4]) { match code {")
+    rust.append("pub fn lookup(code: u16) -> Option<(f32, &'static str, [f32;4])> { Some(match code {")
     for name, width in metadata["glyphAdvanceWidths"].items():
         glyph = font[name]
         pen = SVGPathPen(font, ntos=lambda x: str(round(x)))
@@ -94,7 +112,7 @@ def rust_source(font, metadata):
         right, top = bounds["bBoxNE"]
         box = [left, -top, right, -bottom]
         rust.append(f'0x{glyph.unicode:x} => ({width}, "{pen.getCommands()}", {box}),')
-    rust.append("_ => unreachable!(), } }")
+    rust.append("_ => return None, }) }")
     formatted = subprocess.run(
         ["rustfmt", "--edition", "2024"], input="\n".join(rust), text=True, stdout=subprocess.PIPE, check=True
     )

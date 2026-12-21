@@ -31,6 +31,8 @@ pub struct Score {
 #[derive(Clone, Copy, PartialEq)]
 struct Staff {
     clef: u16,
+    hide_clef: bool,
+    hide_key: bool,
     lines: u8,
     minor: bool,
     custom: [Option<i8>; 7],
@@ -47,7 +49,7 @@ struct Bar {
     ids: Vec<String>,
     staves: Vec<Staff>,
     clefs: Vec<(usize, u32, Staff)>,
-    meter: Option<Meter>,
+    meters: Vec<(usize, Meter)>,
     notes: Vec<Note>,
     repeat: bool,
     end: String,
@@ -59,14 +61,15 @@ struct Bar {
     duration: u32,
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 enum Meter {
-    Numbers(u8, u8),
+    Numbers(Vec<(String, String)>),
     Symbol(u16),
 }
 
 #[derive(Clone)]
 struct Mark {
+    dx: f32,
     staff: usize,
     time: u32,
     kind: String,
@@ -75,23 +78,52 @@ struct Mark {
     below: bool,
 }
 
+#[derive(Clone, Copy, Default, PartialEq)]
+enum Beam {
+    #[default]
+    None,
+    Begin,
+    Continue,
+    End,
+    Forward,
+    Backward,
+}
+
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+enum Curve {
+    Tie(u32, i16, u8),
+    Slur(u8),
+}
+
 #[derive(Clone)]
+struct Span {
+    number: u8,
+    start: bool,
+    side: Option<f32>,
+    glissando: bool,
+}
+
+#[derive(Clone, Default)]
 struct Note {
     id: String,
     staff: usize,
-    voice: u8,
+    voice: u32,
     time: u32,
-    value: u16,         // whole = 0, half = 1, quarter = 2, ...
+    value: i8,          // whole = 0, half = 1, quarter = 2, ...
     heads: Vec<Head>,   // empty for a rest
     stem: Option<bool>, // up
-    beam: String,
+    stemless: bool,
+    beams: [Beam; 8],
     dots: usize,
     grace: bool,
-    slur: (bool, bool),
+    spans: Vec<Span>,
+    polyphonic: bool,
+    tremolo: u8,
+    arpeggio: Option<i8>,
     marks: Vec<u16>,
     tuplet: String,
     lyrics: Vec<(usize, String, i8)>,
-    breve: bool,
+    rest_y: Option<f32>,
     grace_slash: bool,
     dx: f32,
 }
@@ -104,6 +136,8 @@ struct Head {
     y: f32,
     accidental: Option<u16>,
     tie: (bool, bool),
+    tie_side: Option<f32>,
+    tie_number: u8,
     dx: f32,
     accidental_x: f32,
     fret: Option<String>,
