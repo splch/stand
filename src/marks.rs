@@ -1,4 +1,8 @@
-use super::{musicxml::text, spacing::text_width, *};
+use super::{
+    musicxml::{children, parsed, text},
+    spacing::text_width,
+    *,
+};
 use roxmltree::Node;
 use std::collections::BTreeMap;
 
@@ -172,7 +176,7 @@ fn harmony(n: Node, numbers: Option<Staff>) -> String {
     if text(n, "kind") == "none" {
         return "N.C.".into();
     }
-    let k = n.children().find(|k| k.has_tag_name("kind")).unwrap_or(n);
+    let k = children(n, "kind").next().unwrap_or(n);
     let symbols = k.attribute("use-symbols") == Some("yes");
     let kind = match text(n, "kind") {
         "major" => ["", ""],
@@ -255,30 +259,23 @@ pub fn read(
             "flat-flat" => "𝄫",
             _ => s,
         };
-        let stack = n
-            .children()
-            .filter(|e| e.has_tag_name("figure"))
-            .map(|f| {
-                format!(
-                    "{}{}{}",
-                    sign(text(f, "prefix")),
-                    text(f, "figure-number"),
-                    sign(text(f, "suffix"))
-                )
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        add("figures", stack, true);
+        let figure = |f| {
+            let [prefix, number, suffix] =
+                ["prefix", "figure-number", "suffix"].map(|t| text(f, t));
+            format!("{}{number}{}", sign(prefix), sign(suffix))
+        };
+        let stack: Vec<_> = children(n, "figure").map(figure).collect();
+        add("figures", stack.join("\n"), true);
         return;
     }
     if n.has_tag_name("harmony") {
         let name = harmony(n, None);
-        if let Ok(count @ 2..=12) = text(n, "frame-strings").parse::<usize>() {
+        if let Some(count @ 2..=12) = parsed::<usize>(n, "frame-strings") {
             let mut frets = vec![-1; count];
             for h in n.descendants().filter(|a| a.has_tag_name("frame-note")) {
-                let k = text(h, "string").parse().unwrap_or(0);
+                let k = parsed(h, "string").unwrap_or(0);
                 if (1..=count).contains(&k) {
-                    frets[count - k] = text(h, "fret").parse().unwrap_or(-1);
+                    frets[count - k] = parsed(h, "fret").unwrap_or(-1);
                 }
             }
             let frame = (name.clone(), frets);
@@ -291,25 +288,20 @@ pub fn read(
             .filter(|c| c.is_comment())
             .find_map(|c| c.text()?.strip_prefix("ss-nashville "))
             .map(str::to_owned);
-        let implied = n.attribute("type") == Some("implied");
+        let kind = match n.attribute("type") {
+            Some("implied") => "implied",
+            _ => "harmony",
+        };
+        // An explicit Nashville label overrides both views.
+        let nashville = label.is_none().then(|| harmony(n, Some(b.staves[staff])));
         b.marks.push(Mark {
-            dx: 0.,
-            staff,
-            time,
-            kind: if implied { "implied" } else { "harmony" }.into(),
-            // An explicit Nashville label overrides both views.
-            nashville: label.is_none().then(|| harmony(n, Some(b.staves[staff]))),
-            text: label.unwrap_or(name),
-            below: false,
+            nashville,
+            ..Mark::new(staff, time, kind, label.unwrap_or(name), false)
         });
         return;
     }
     let mut words = String::new();
-    for e in n
-        .children()
-        .filter(|e| e.has_tag_name("direction-type"))
-        .flat_map(|e| e.children().filter(Node::is_element))
-    {
+    for e in children(n, "direction-type").flat_map(|e| e.children().filter(Node::is_element)) {
         let kind = e.tag_name().name();
         let ty = e.attribute("type").unwrap_or("");
         let below = n
@@ -337,36 +329,27 @@ pub fn read(
             }
             "wedge" | "pedal" => ty.into(),
             "octave-shift" => {
-                let oct = if e.attribute("size") == Some("15") {
-                    2.
-                } else {
-                    1.
+                let (octaves, down, up) = match e.attribute("size") {
+                    Some("15") => (2., "15ma", "15mb"),
+                    Some("22") => (3., "22ma", "22mb"),
+                    _ => (1., "8va", "8vb"),
                 };
-                *octave = match ty {
-                    "up" => -3.5 * oct,
-                    "down" => 3.5 * oct,
-                    "stop" => 0.,
+                let (shift, label) = match ty {
+                    "up" => (-3.5 * octaves, up),
+                    "down" => (3.5 * octaves, down),
+                    "stop" => (0., "stop"),
                     _ => continue,
                 };
-                match ty {
-                    "up" if oct == 2. => "15mb",
-                    "down" if oct == 2. => "15ma",
-                    "up" => "8vb",
-                    "down" => "8va",
-                    _ => "stop",
-                }
-                .into()
+                *octave = shift;
+                label.into()
             }
             _ => continue,
         };
         add(kind, s, below);
     }
     if !words.is_empty() {
-        add(
-            "words",
-            plain(&words),
-            n.attribute("placement") == Some("below"),
-        );
+        let below = n.attribute("placement") == Some("below");
+        add("words", plain(&words), below);
     }
 }
 
@@ -409,10 +392,9 @@ fn dynamic_glyph(c: char) -> Option<(u16, f32)> {
 pub type Lines = BTreeMap<String, (String, bool, f32)>;
 impl Page {
     pub(super) fn caption(&mut self, x: f32, y: f32, text: &str, size: f32, role: &'static str) {
-        let size = if self.large_print && !matches!(role, "label" | "") {
-            size.max(1.85)
-        } else {
-            size
+        let size = match role {
+            "label" | "" => size,
+            _ => self.pick(size, size.max(1.85)),
         };
         if text.chars().any(|c| symbol(c).is_some()) {
             let w = runs(text, size, |_, _| {});
@@ -455,8 +437,7 @@ impl Page {
             } else {
                 None
             };
-            let w = dynamic_width
-                .unwrap_or_else(|| m.width(if self.large_print { 1.85 } else { 1.75 }).max(2.));
+            let w = dynamic_width.unwrap_or_else(|| m.width(self.pick(1.75, 1.85)).max(2.));
             let x = cx.min(right - w / 2.).max(left + w / 2.);
             let below = match m.kind.as_str() {
                 "dynamics" if self.large_print => true,
@@ -467,13 +448,8 @@ impl Page {
             match m.kind.as_str() {
                 "figures" => {
                     for (i, line) in s.lines().enumerate() {
-                        self.caption(
-                            cx,
-                            y + i as f32 * if self.large_print { 2.6 } else { 2. },
-                            line,
-                            1.5,
-                            "figures",
-                        );
+                        let y = y + i as f32 * self.pick(2., 2.6);
+                        self.caption(cx, y, line, 1.5, "figures");
                     }
                 }
                 "wind" => self.caption(cx, y, s, 1.4, "wind"),
@@ -487,29 +463,14 @@ impl Page {
                         spans.push((line, cx));
                     }
                     if s != "stop" {
-                        open.insert(
-                            m.kind.clone(),
-                            (
-                                if m.kind == "pedal" {
-                                    "Ped.".into()
-                                } else {
-                                    s.clone()
-                                },
-                                m.below,
-                                cx,
-                            ),
-                        );
+                        let label = if m.kind == "pedal" { "Ped." } else { s };
+                        open.insert(m.kind.clone(), (label.into(), m.below, cx));
                     }
                 }
-                "segno" | "coda" => self.glyph(
-                    x - 1.,
-                    y - 0.8,
-                    if m.kind == "segno" { 0xe047 } else { 0xe048 },
-                    0.8,
-                    "",
-                ),
+                "segno" => self.glyph(x - 1., y - 0.8, 0xe047, 0.8, ""),
+                "coda" => self.glyph(x - 1., y - 0.8, 0xe048, 0.8, ""),
                 "words" | "metronome" | "rehearsal" => {
-                    let size = if self.large_print { 1.85 } else { 1.7 };
+                    let size = self.pick(1.7, 1.85);
                     let room = (right - left).max(1.);
                     let lines = spacing::wrap(s, size, room);
                     let step = size * 1.8;

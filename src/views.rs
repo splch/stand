@@ -1,7 +1,7 @@
 use super::*;
 use std::{borrow::Cow, collections::BTreeSet};
 
-/// How to render a score. Charts use the harmony symbols in the MusicXML.
+/// How to draw a score. Charts show the chord symbols in the MusicXML.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub enum NotationMode {
     #[default]
@@ -23,15 +23,15 @@ pub enum Wind {
     RecorderC,
 }
 
-/// Select a notation and optional reading aids for one layout.
+/// Notation and reading aids for one layout.
 #[derive(Clone, Copy, Default)]
 pub struct LayoutOptions {
     pub mode: NotationMode,
     /// Zero-based voice per pitched staff, in order of first appearance.
     pub jianpu_voice: usize,
-    /// Use 12 pixels per staff space instead of 8 and reflow to fit the page.
+    /// Draw 12 pixels per staff space instead of 8, reflowed to fit the page.
     pub large_print: bool,
-    /// Color pitched noteheads by letter name.
+    /// Color noteheads by letter name.
     pub colors: bool,
     /// Print pitch names below each pitched staff.
     pub names: bool,
@@ -56,15 +56,12 @@ impl Pitch {
     }
 
     fn wind(self, instrument: Wind) -> Option<String> {
-        if self.alter % 2 != 0 {
-            return None;
-        }
         let midi = (self.octave as i16 + 1) * 12
             + [0, 2, 4, 5, 7, 9, 11][self.step]
-            + i16::from(self.alter / 2);
+            + i16::from((self.alter % 2 == 0).then_some(self.alter / 2)?);
         let (base, holes, masks) = match instrument {
             Wind::HarmonicaC => {
-                // One label per semitone from middle C. Empty entries need overblows or bends we don't show.
+                // One label per semitone from middle C. Empty entries need techniques we don't show.
                 let labels = [
                     "+1", "-1'", "-1", "", "+2", "-2''", "-2'", "+3", "-3'''", "-3''", "-3'", "-3",
                     "+4", "-4'", "-4", "", "+5", "-5", "", "+6", "-6'", "-6", "", "-7", "+7", "",
@@ -173,37 +170,22 @@ impl Page {
     pub(super) fn digits(&mut self, n: &Note, x: f32, s: Staff, carry: &mut layout::Carry) {
         let mut y = 2.;
         if n.heads.is_empty() {
-            self.put(
-                x,
-                y,
-                Shape::Digit {
-                    text: "0".into(),
-                    id: n.id.clone(),
-                },
-            );
+            let (text, id) = ("0".into(), n.id.clone());
+            self.put(x, y, Shape::Digit { text, id });
         }
         for h in &n.heads {
             let Some(p) = h.pitch else { continue };
             let octave = i16::from(p.octave) - 4 - i16::from(p.step < s.tonic());
-            self.put(
-                x,
-                y,
-                Shape::Digit {
-                    text: s.degree(p.step, p.alter, false),
-                    id: h.id.clone(),
-                },
-            );
+            let (text, id) = (s.degree(p.step, p.alter, false), h.id.clone());
+            self.put(x, y, Shape::Digit { text, id });
             for k in 0..octave.unsigned_abs() {
                 let offset = 1.2 + f32::from(k) * 0.5;
-                self.put(
-                    x,
-                    if octave > 0 {
-                        y - offset
-                    } else {
-                        y + offset + f32::from((n.value - 2).max(0)) * 0.4
-                    },
-                    Shape::Dot,
-                );
+                let y = if octave > 0 {
+                    y - offset
+                } else {
+                    y + offset + f32::from((n.value - 2).max(0)) * 0.4
+                };
+                self.put(x, y, Shape::Dot);
             }
             let key = Curve::Tie(n.voice, p.position(), h.tie_number);
             let top = y - 1.25 - f32::from(octave.max(0)) * 0.5;
@@ -226,13 +208,8 @@ impl Page {
             self.put(x + 1. + k as f32 * 0.55, 2., Shape::Dot);
         }
         for k in 0..dashes {
-            self.line(
-                x + 1.2 + k as f32 * 1.6 + dots as f32 * 0.55,
-                2.,
-                1.,
-                0.,
-                0.13,
-            );
+            let x = x + 1.2 + k as f32 * 1.6 + dots as f32 * 0.55;
+            self.line(x, 2., 1., 0., 0.13);
         }
     }
 }
@@ -245,15 +222,11 @@ impl Score {
     }
     /// Like [`Score::excerpt`], with a choice of notation and reading aids.
     pub fn excerpt_with(&self, width: f32, bars_per_line: usize, options: &LayoutOptions) -> Page {
-        let mut p = self
+        let limit = Some(bars_per_line.max(1));
+        let mut pages = self
             .view(options)
-            .pages(
-                width,
-                f32::MAX,
-                Some(bars_per_line.max(1)),
-                options.large_print,
-            )
-            .remove(0);
+            .pages(width, f32::MAX, limit, options.large_print);
+        let mut p = pages.remove(0);
         p.height = p.systems.last().unwrap().1 + 0.6;
         p
     }
@@ -306,10 +279,8 @@ impl Bar {
         let mut marks = vec![];
         let mut seen = BTreeSet::new();
         for m in &self.marks {
-            if !matches!(
-                m.kind.as_str(),
-                "harmony" | "implied" | "rehearsal" | "words" | "segno" | "coda"
-            ) {
+            let kinds = ["harmony", "implied", "rehearsal", "words", "segno", "coda"];
+            if !kinds.contains(&m.kind.as_str()) {
                 continue;
             }
             let text = match mode {
@@ -321,14 +292,11 @@ impl Bar {
             }
         }
         marks.sort_by_key(|m| m.time);
+        let mut meters = self.meters.clone();
+        meters.retain(|(staff, _)| *staff == 0);
         Self {
             ids: self.ids.clone(),
-            meters: self
-                .meters
-                .iter()
-                .filter(|(j, _)| *j == 0)
-                .cloned()
-                .collect(),
+            meters,
             repeat: self.repeat,
             end: self.end.clone(),
             ending: self.ending.clone(),

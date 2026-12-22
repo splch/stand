@@ -82,19 +82,31 @@ impl Cluster {
     }
 }
 
+impl Bar {
+    fn is_rest(&self) -> bool {
+        self.clefs.is_empty() && self.notes.iter().all(|n| n.heads.is_empty())
+    }
+    fn continues(&self, last: &Bar) -> bool {
+        matches!(last.end.as_str(), "" | "regular")
+            && !last.stop_ending
+            && !self.repeat
+            && self.ending.is_empty()
+            && self.meters.is_empty()
+            && self.marks.is_empty()
+            && self.staves == last.staves
+    }
+}
+
 // Chords and voices share accidental columns. Reserve space before breaking lines.
 pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
     let mut i = 0;
     while i < bars.len() {
         let count = bars[i].rests;
-        if count > 1
-            && count <= bars.len() - i
-            && bars[i + 1..i + count]
-                .iter()
-                .all(|b| b.marks.is_empty() && b.staves == bars[i].staves)
-            && bars[i..i + count]
-                .iter()
-                .all(|b| b.clefs.is_empty() && b.notes.iter().all(|n| n.heads.is_empty()))
+        let group = bars.get(i..i.saturating_add(count)).unwrap_or_default();
+        // Merge only bars with nothing to draw between them.
+        if group.len() > 1
+            && group.iter().all(Bar::is_rest)
+            && group.windows(2).all(|w| w[1].continues(&w[0]))
         {
             let rest: Vec<_> = bars.drain(i + 1..i + count).collect();
             let b = &mut bars[i];
@@ -102,6 +114,7 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
             for other in rest {
                 b.ids.extend(other.ids);
                 b.end = other.end;
+                b.stop_ending = other.stop_ending;
             }
         } else {
             bars[i].rests = 0;
@@ -259,12 +272,10 @@ impl Bar {
                 "harmony" | "implied" | "effect" | "figures" | "wind" | "name"
             ) && (m.time < self.duration || chart || m.kind == "figures")
             {
-                let size = if chart {
-                    2.2
-                } else if large {
-                    2.
-                } else {
-                    1.8
+                let size = match (chart, large) {
+                    (true, _) => 2.2,
+                    (_, true) => 2.,
+                    _ => 1.8,
                 };
                 let w = m.width(size) / 2. + 0.3;
                 let c = cols.entry(m.time).or_default();
@@ -288,14 +299,8 @@ impl Bar {
         for (&t, &(l, r, clef_width)) in &cols {
             let clef = min;
             min += l + clef_width;
-            x.insert(
-                t,
-                Column {
-                    note: min,
-                    clef,
-                    spring,
-                },
-            );
+            let note = min;
+            x.insert(t, Column { note, clef, spring });
             min += r + if large { 0.5 } else { 0. };
             let beats = times.next().unwrap().saturating_sub(t) as f32 / TICKS_PER_QUARTER as f32;
             spring += if chart {

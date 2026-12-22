@@ -1,10 +1,9 @@
+mod common;
+use common::part;
 use stand_engraver::{LayoutOptions, NotationMode::*, Score, Shape, Wind};
 
 fn score(body: &str) -> Score {
-    Score::parse(&format!(
-        r#"<score-partwise><part id="P"><measure id="m">{body}</measure></part></score-partwise>"#
-    ))
-    .unwrap()
+    part(&format!(r#"<measure id="m">{body}</measure>"#))
 }
 
 const NOTE: &str = r#"<note id="n">
@@ -67,15 +66,7 @@ fn figured_bass_stacks_without_overlap() {
     let figures: Vec<_> = page
         .items
         .iter()
-        .filter(|i| {
-            matches!(
-                i.shape,
-                Shape::Text {
-                    role: "figures",
-                    ..
-                }
-            )
-        })
+        .filter(|i| matches!(&i.shape, Shape::Text { role, .. } if *role == "figures"))
         .collect();
     assert_eq!(figures.len(), 2);
     assert_eq!(figures[0].x, figures[1].x);
@@ -169,10 +160,10 @@ fn large_print_styles_stay_inside_the_score() {
 
 #[test]
 fn excerpt_starts_a_line_at_each_key_change() {
-    let music = Score::parse(&format!(
-        "<score-partwise><part><measure>{NOTE}</measure><measure>{NOTE}</measure>
-        <measure><attributes><key><fifths>2</fifths></key></attributes>{NOTE}</measure></part></score-partwise>"
-    )).unwrap();
+    let music = part(&format!(
+        "<measure>{NOTE}</measure><measure>{NOTE}</measure>
+        <measure><attributes><key><fifths>2</fifths></key></attributes>{NOTE}</measure>"
+    ));
     let page = music.excerpt(80., usize::MAX);
     assert_eq!(
         page.bars.iter().map(|b| b.system).collect::<Vec<_>>(),

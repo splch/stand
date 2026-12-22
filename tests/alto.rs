@@ -1,3 +1,5 @@
+mod common;
+use common::part;
 use resvg::{tiny_skia, usvg};
 use stand_engraver::{Page, Score, Shape};
 use std::collections::BTreeSet;
@@ -30,18 +32,11 @@ fn specimen_glyphs_are_defined_and_stay_inside_the_page() {
 }
 
 fn row(notes: &str) -> Page {
-    Score::parse(&format!(
-        "<score-partwise><part><measure>{notes}</measure></part></score-partwise>"
-    ))
-    .unwrap()
-    .excerpt(36., 1)
+    part(&format!("<measure>{notes}</measure>")).excerpt(36., 1)
 }
 
-fn glyph_boxes(page: &Page, target: u16) -> impl Iterator<Item = [f32; 4]> + '_ {
-    page.items
-        .iter()
-        .filter(move |item| matches!(item.shape, Shape::Glyph { code, .. } if code == target))
-        .map(|item| item.bounds())
+fn glyph_boxes(page: &Page, code: u16) -> impl Iterator<Item = [f32; 4]> {
+    common::glyphs(page, code).map(|item| item.bounds())
 }
 
 #[test]
@@ -180,13 +175,7 @@ fn key_signatures_follow_the_clef_line_and_staff_height() {
              <staff-details><staff-lines>{lines}</staff-lines></staff-details></attributes>
              <note><pitch><step>F</step><octave>{octave}</octave></pitch><duration>1</duration></note>"
         ));
-        let y = |target| {
-            page.items
-                .iter()
-                .find(|i| matches!(i.shape, Shape::Glyph { code, .. } if code == target))
-                .unwrap()
-                .y
-        };
+        let y = |code| common::glyphs(&page, code).next().unwrap().y;
         assert_eq!(y(code), y(0xe0a4), "{clef} clef on line {line}");
     }
 }

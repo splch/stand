@@ -39,25 +39,24 @@ fn main() -> Result<(), String> {
         args.next()
             .ok_or("usage: stand-engraver [options] score.musicxml [output-directory]")?,
     );
-    let (xml, excerpt) = if source.as_os_str() == "--excerpt" {
+    let mut excerpt = None;
+    let xml = if source.as_os_str() == "--excerpt" {
         let usage =
             "usage: stand-engraver [options] --excerpt width bars-per-line < score.musicxml";
         let mut number = || args.next().and_then(|v| v.into_string().ok()).ok_or(usage);
         let width = number()?.parse().map_err(|_| usage)?;
-        let bars = number()?.parse().map_err(|_| usage)?;
-        (
-            std::io::read_to_string(std::io::stdin()),
-            Some((width, bars)),
-        )
+        excerpt = Some((width, number()?.parse().map_err(|_| usage)?));
+        std::io::read_to_string(std::io::stdin())
     } else {
-        (fs::read_to_string(source), None)
-    };
-    let xml = xml.map_err(|e| e.to_string())?;
-    let score = if strict {
-        Score::parse_strict(&xml)?
+        fs::read_to_string(source)
+    }
+    .map_err(|e| e.to_string())?;
+    let parse = if strict {
+        Score::parse_strict
     } else {
-        Score::parse(&xml)?
+        Score::parse
     };
+    let score = parse(&xml)?;
     for warning in &score.warnings {
         eprintln!("warning: {warning}");
     }
@@ -66,10 +65,9 @@ fn main() -> Result<(), String> {
         return Ok(());
     }
     let dir = PathBuf::from(args.next().unwrap_or_else(|| ".".into()));
-    let pages = score.layout_with(100., 140., &options);
-    for (i, page) in pages.iter().enumerate() {
-        fs::write(dir.join(format!("page-{}.svg", i + 1)), page.svg())
-            .map_err(|e| e.to_string())?;
+    for (page, i) in score.layout_with(100., 140., &options).iter().zip(1..) {
+        let path = dir.join(format!("page-{i}.svg"));
+        fs::write(path, page.svg()).map_err(|e| e.to_string())?;
     }
     Ok(())
 }

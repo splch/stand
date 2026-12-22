@@ -1,4 +1,7 @@
-use super::{musicxml::text, *};
+use super::{
+    musicxml::{children, has, parsed, text},
+    *,
+};
 use roxmltree::Node;
 
 pub const GAP: f32 = 1.6;
@@ -60,14 +63,8 @@ impl Page {
                 if h.tie.0 {
                     carry.arcs.insert(key, (right, h.y - 0.35, -0.7));
                 }
-                self.items.push(Item {
-                    x,
-                    y: h.y,
-                    shape: Shape::Fret {
-                        text: text.clone(),
-                        id: h.id.clone(),
-                    },
-                });
+                let (text, id) = (text.clone(), h.id.clone());
+                self.put(x, h.y, Shape::Fret { text, id });
             }
         }
         for (k, &g) in n.marks.iter().enumerate() {
@@ -92,11 +89,7 @@ impl Page {
             }
         }
         for k in 0..n.dots {
-            self.items.push(Item {
-                x: x + 0.65 + k as f32 * 0.5,
-                y: base + 0.7,
-                shape: Shape::Dot,
-            });
+            self.put(x + 0.65 + k as f32 * 0.5, base + 0.7, Shape::Dot);
         }
         self.label(x, base + 4., &n.tuplet, 1.4);
     }
@@ -113,58 +106,35 @@ impl Staff {
 
 // String 1 is the top line. Missing positions are never interpreted as open strings.
 pub fn fret(n: Node, s: Staff) -> Result<Head, String> {
-    let string = text(n, "string")
-        .parse::<u8>()
-        .ok()
+    let string = parsed::<u8>(n, "string")
         .filter(|v| (1..=s.strings).contains(v))
         .ok_or("missing TAB string")?;
-    let f = text(n, "fret");
-    let dead = text(n, "notehead") == "x" || n.children().any(|c| c.has_tag_name("unpitched"));
-    let ghost = n
-        .children()
-        .any(|c| c.has_tag_name("notehead") && c.attribute("parentheses") == Some("yes"));
-    let label = if dead {
-        "x".into()
-    } else if f.is_empty() {
-        "?".into()
-    } else if n.descendants().any(|c| c.has_tag_name("harmonic")) {
-        format!("<{f}>")
-    } else if ghost {
-        format!("({f})")
-    } else {
-        f.into()
+    let ghost = children(n, "notehead").any(|c| c.attribute("parentheses") == Some("yes"));
+    let label = match text(n, "fret") {
+        _ if text(n, "notehead") == "x" || has(n, "unpitched") => "x".into(),
+        "" => "?".into(),
+        f if has(n, "harmonic") => format!("<{f}>"),
+        f if ghost => format!("({f})"),
+        f => f.into(),
     };
     Ok(Head {
-        pitch: None,
-        color: None,
-        id: n.attribute("id").unwrap_or("").into(),
         y: (string - 1) as f32 * GAP,
         fret: Some(label),
-        slide: n
-            .descendants()
-            .any(|c| c.has_tag_name("slide") && c.attribute("type") == Some("stop")),
-        tie_side: None,
-        tie_number: 1,
+        slide: musicxml::span(n, &["slide"]).1,
         tie: musicxml::span(n, &["tied", "tie", "hammer-on", "pull-off"]),
-        accidental: None,
-        dx: 0.,
-        accidental_x: 0.,
-        symbol: None,
+        ..Head::default()
     })
 }
 
 pub fn unpitched(n: Node, key: Option<u8>) -> Head {
     // Prefer explicit MusicXML positions. Guitar Pro supplies a GM key instead.
-    let y = match (
-        "CDEFGAB".find(text(n, "display-step")),
-        text(n, "display-octave").parse::<u8>(),
-    ) {
-        (Some(step), Ok(o)) => (38. - 7. * o as f32 - step as f32) / 2.,
+    let step = musicxml::step_index(text(n, "display-step"));
+    let y = match (step, parsed::<u8>(n, "display-octave")) {
+        (Ok(step), Some(o)) => (38. - 7. * o as f32 - step as f32) / 2.,
         _ => match key {
             Some(35 | 36) => 3.5,
             Some(37..=40) => 1.5,
             Some(41 | 43) => 3.,
-            Some(45 | 47) => 2.,
             Some(48 | 50) => 1.,
             Some(44) => 4.5,
             Some(42 | 46) => -0.5,
@@ -174,19 +144,9 @@ pub fn unpitched(n: Node, key: Option<u8>) -> Head {
     };
     let cymbal = matches!(key, Some(42 | 44 | 46 | 49 | 51..=59));
     Head {
-        pitch: None,
-        color: None,
-        id: n.attribute("id").unwrap_or("").into(),
         y,
-        fret: None,
-        slide: false,
-        tie_side: None,
-        tie_number: 1,
-        tie: (false, false),
-        accidental: None,
-        dx: 0.,
-        accidental_x: 0.,
         symbol: cymbal.then_some(0xe0a9),
+        ..Head::default()
     }
 }
 
@@ -229,9 +189,8 @@ pub fn effects(n: Node, b: &mut Bar, staff: usize, time: u32) {
                 }
             }
             "bend" => {
-                let delta = text(e, "bend-alter").parse::<f32>().unwrap_or(0.) / 2.;
-                let pre = e.children().any(|a| a.has_tag_name("pre-bend"));
-                let bar = e.children().any(|a| a.has_tag_name("with-bar"));
+                let delta = parsed::<f32>(e, "bend-alter").unwrap_or(0.) / 2.;
+                let (pre, bar) = (has(e, "pre-bend"), has(e, "with-bar"));
                 let prev = level;
                 level = if pre {
                     delta.abs()

@@ -22,11 +22,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let mut pixmap =
             tiny_skia::Pixmap::new(size.width(), size.height()).ok_or("page too large")?;
         pixmap.fill(tiny_skia::Color::WHITE);
-        resvg::render(
-            &tree,
-            tiny_skia::Transform::identity(),
-            &mut pixmap.as_mut(),
-        );
+        resvg::render(&tree, Default::default(), &mut pixmap.as_mut());
         pixmap.save_png(path.with_extension("png"))?;
     }
     Ok(())

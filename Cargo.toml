@@ -2,6 +2,7 @@
 name = "stand-engraver"
 version = "0.4.0"
 edition = "2024"
+rust-version = "1.88"
 description = "Partwise MusicXML to SVG and written-bar geometry"
 license = "Apache-2.0"
 repository = "https://github.com/splch/stand"
