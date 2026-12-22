@@ -77,3 +77,27 @@ fn limits_octave_recovery_to_one_octave_beyond_each_end() {
         assert_eq!(Score::parse(&xml).is_ok(), matches!(octave, -1 | 10));
     }
 }
+
+#[test]
+fn infers_a_missing_duration_from_the_note_value() {
+    let score = |duration: &str| {
+        let note = |extra| {
+            format!(
+                "<note><pitch><step>C</step><octave>4</octave></pitch>{extra}<type>quarter</type><dot/></note>"
+            )
+        };
+        format!(
+            "<score-partwise><part><measure><attributes><divisions>2</divisions></attributes>{}{}</measure></part></score-partwise>",
+            note(duration),
+            note("<duration>3</duration>")
+        )
+    };
+    let svg = |xml: &str| Score::parse(xml).unwrap().excerpt(64., 1).svg();
+    let clean = svg(&score("<duration>3</duration>"));
+    for damaged in ["", "<duration>bad</duration>"] {
+        assert_eq!(svg(&score(damaged)), clean);
+        assert_eq!(Score::parse(&score(damaged)).unwrap().warnings.len(), 1);
+    }
+    let strict = Score::parse_strict(&score("")).unwrap();
+    assert_ne!(strict.excerpt(64., 1).svg(), clean);
+}

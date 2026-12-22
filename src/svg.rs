@@ -20,11 +20,10 @@ fn q(spaces: f32) -> i32 {
 impl Page {
     /// Render the page as SVG, embedding only the music glyphs it uses.
     pub fn svg(&self) -> String {
-        let pixels = if self.large_print { 12. } else { 8. };
-        let style = if self.large_print {
-            r#" font-family="sans-serif" font-weight="bold""#
+        let (pixels, style) = if self.large_print {
+            (12., r#" font-family="sans-serif" font-weight="bold""#)
         } else {
-            ""
+            (8., "")
         };
         let mut svg = format!(
             r#"<svg xmlns="http://www.w3.org/2000/svg" width="{}" height="{}" viewBox="0 0 {} {}" fill="currentColor"{style}><defs>"#,
@@ -137,10 +136,9 @@ impl Item {
             }
             Shape::Text { text, size, role } => {
                 let family = if large { "" } else { r#" font-family="serif""# };
-                let style = if *role == "harm implied" {
-                    r#" font-style="italic""#
-                } else {
-                    ""
+                let style = match *role {
+                    "harm implied" => r#" font-style="italic""#,
+                    _ => "",
                 };
                 write!(
                     svg,

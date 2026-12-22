@@ -49,10 +49,8 @@ fn corpus() {
                 let [x, y, u, v] = item.bounds();
                 if x < 0. || y < 0. || u > page.width || v > page.height {
                     if clipped < 5 {
-                        eprintln!(
-                            "{file:?}: clipped {x} {y} {u} {v} on {} {}",
-                            page.width, page.height
-                        );
+                        let (w, h) = (page.width, page.height);
+                        eprintln!("{file:?}: clipped {x} {y} {u} {v} on {w} {h}");
                     }
                     clipped += 1;
                 }

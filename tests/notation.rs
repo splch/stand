@@ -1,61 +1,83 @@
-use stand_engraver::{Page, Score, Shape};
-
-fn music(content: &str) -> Score {
-    Score::parse(&format!(
-        "<score-partwise><part>{content}</part></score-partwise>"
-    ))
-    .unwrap()
-}
+mod common;
+use common::{glyphs, part};
+use stand_engraver::{Item, Page, Score, Shape};
 
 #[test]
 fn chord_symbols_and_verse_lines_have_room() {
     let beat = r#"<harmony><root><root-step>F</root-step><root-alter>1</root-alter></root><kind>major-seventh</kind><bass><bass-step>A</bass-step></bass></harmony>
     <note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><type>quarter</type>
     <lyric number="1"><text>sunrise</text></lyric><lyric number="2"><text>moonlight</text></lyric></note>"#;
-    let p = music(&format!("<measure>{}</measure>", beat.repeat(4))).excerpt(40., 1);
-    let labels: Vec<_> = p
-        .items
-        .iter()
-        .filter(|i| matches!(i.shape, Shape::Text { .. }))
-        .collect();
-    assert_eq!(labels.len(), 12);
+    let p = part(&format!("<measure>{}</measure>", beat.repeat(4))).excerpt(40., 1);
+    let text = |i: &&Item| matches!(i.shape, Shape::Text { .. });
+    assert_eq!(p.items.iter().filter(text).count(), 12);
     assert!(p.svg().contains("F♯Maj7/A"));
-    for (i, a) in labels.iter().enumerate() {
-        let [l, t, r, b] = a.bounds();
-        assert!(l >= 0. && r <= p.width && t >= 0. && b <= p.height);
-        for other in &labels[..i] {
-            let [x, y, u, v] = other.bounds();
+    assert_clear(&p);
+}
+
+fn assert_clear(p: &Page) {
+    let text = |i: &&Item| matches!(i.shape, Shape::Text { .. });
+    let labels: Vec<_> = p.items.iter().filter(text).map(Item::bounds).collect();
+    for (i, [l, t, r, b]) in labels.iter().enumerate() {
+        assert!(*l >= 0. && *r <= p.width && *t >= 0. && *b <= p.height);
+        for [x, y, u, v] in &labels[..i] {
             assert!(l >= u || r <= x || t >= v || b <= y);
         }
     }
 }
 
 #[test]
+fn chord_diagrams_clear_the_title_and_fret_numbers() {
+    let mut score = part(&format!("<measure>{}</measure>", note("quarter", "")));
+    score.title = "A title over the diagrams".into();
+    score.frames = vec![("D".into(), vec![-1, 10, 12, 11, 10, 0]); 12];
+    assert_clear(&score.layout(60., 80.)[0]);
+}
+
+#[test]
 fn one_rest_keeps_all_written_ids() {
     let rest = "<note><rest/><duration>4</duration></note>";
-    let measures = format!(
-        r#"<measure id="a">
-            <attributes><measure-style><multiple-rest>2</multiple-rest></measure-style></attributes>
-            {rest}
-        </measure>
-        <measure id="b">{rest}</measure>"#
-    );
-    let p = music(&measures).excerpt(50., 2);
+    let excerpt = |second: &str| {
+        let measures = format!(
+            r#"<measure id="a">
+                <attributes><measure-style><multiple-rest>2</multiple-rest></measure-style></attributes>
+                {rest}
+            </measure>
+            <measure id="b">{second}{rest}</measure>"#
+        );
+        part(&measures).excerpt(50., 2)
+    };
+    let p = excerpt("");
     assert_eq!(p.bars.len(), 1);
     assert_eq!(p.bars[0].ids, ["a", "b"]);
     assert!(p.svg().contains(">2</text>"));
+    for change in [
+        r#"<barline location="left"><repeat direction="forward"/></barline>"#,
+        r#"<barline location="left"><ending type="start" number="1"/></barline>"#,
+        "<attributes><time><beats>3</beats><beat-type>4</beat-type></time></attributes>",
+    ] {
+        assert_eq!(excerpt(change).bars.len(), 2, "{change}");
+    }
+}
+
+#[test]
+fn octave_shifts_move_the_written_note() {
+    let head = |size| {
+        let p = bar(&format!(
+            r#"<direction><direction-type><octave-shift type="down" size="{size}"/></direction-type></direction>
+            {}"#,
+            note("quarter", "")
+        ));
+        glyphs(&p, 0xe0a4).next().unwrap().y - p.bars[0].y
+    };
+    assert_eq!([head(15) - head(8), head(22) - head(8)], [3.5, 7.]);
 }
 
 #[test]
 fn cross_staff_chord_aligns_heads() {
-    let p = music(r#"<measure><attributes><staves>2</staves><clef number="2"><sign>F</sign><line>4</line></clef></attributes>
+    let p = part(r#"<measure><attributes><staves>2</staves><clef number="2"><sign>F</sign><line>4</line></clef></attributes>
     <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><staff>1</staff></note>
     <note><chord/><pitch><step>A</step><octave>3</octave></pitch><duration>1</duration><staff>2</staff></note></measure>"#).excerpt(50., 1);
-    let heads: Vec<_> = p
-        .items
-        .iter()
-        .filter(|i| matches!(i.shape, Shape::Glyph { code: 0xe0a4, .. }))
-        .collect();
+    let heads: Vec<_> = glyphs(&p, 0xe0a4).collect();
     assert_eq!(heads.len(), 2);
     assert_eq!(heads[0].x, heads[1].x);
     assert!(heads[0].y < heads[1].y);
@@ -65,16 +87,9 @@ fn cross_staff_chord_aligns_heads() {
 fn mid_measure_clef_precedes_the_new_pitch_position() {
     let c = "<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>";
     let bass = "<attributes><clef><sign>F</sign><line>4</line></clef></attributes>";
-    let p = music(&format!("<measure>{c}{bass}{c}</measure>")).excerpt(50., 1);
-    let bass = p
-        .items
-        .iter()
-        .find(|i| matches!(i.shape, Shape::Glyph { code: 0xe062, .. }))
-        .unwrap();
-    let mut heads = p
-        .items
-        .iter()
-        .filter(|i| matches!(i.shape, Shape::Glyph { code: 0xe0a4, .. }));
+    let p = part(&format!("<measure>{c}{bass}{c}</measure>")).excerpt(50., 1);
+    let bass = glyphs(&p, 0xe062).next().unwrap();
+    let mut heads = glyphs(&p, 0xe0a4);
     assert!(
         heads
             .clone()
@@ -90,7 +105,7 @@ fn beam_between_staves_and_cross_system_wedge() {
     <note><pitch><step>E</step><octave>4</octave></pitch><duration>1</duration><type>eighth</type><staff>1</staff><beam>begin</beam></note>
     <note><pitch><step>A</step><octave>3</octave></pitch><duration>1</duration><type>eighth</type><staff>2</staff><beam>end</beam></note></measure>
     <measure><note><rest/><duration>4</duration></note><direction><direction-type><wedge type="stop"/></direction-type></direction></measure>"#;
-    let p = music(measures).excerpt(56., 1);
+    let p = part(measures).excerpt(56., 1);
     assert_eq!(p.systems.len(), 2);
     let bar = &p.bars[0];
     assert!(p.items.iter().any(
@@ -109,23 +124,13 @@ fn beam_between_staves_and_cross_system_wedge() {
 }
 
 fn bar(body: &str) -> Page {
-    music(&format!("<measure>{body}</measure>")).excerpt(58., 1)
+    part(&format!("<measure>{body}</measure>")).excerpt(58., 1)
 }
 
 fn note(value: &str, extra: &str) -> String {
     format!(
         "<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration><type>{value}</type>{extra}</note>"
     )
-}
-
-fn glyphs(p: &Page) -> Vec<u16> {
-    p.items
-        .iter()
-        .filter_map(|i| match i.shape {
-            Shape::Glyph { code, .. } => Some(code),
-            _ => None,
-        })
-        .collect()
 }
 
 #[test]
@@ -141,8 +146,9 @@ fn long_and_short_values_have_their_own_outlines() {
             "{}<note><rest/><duration>1</duration><type>{value}</type></note>",
             note(value, "")
         ));
-        let codes = glyphs(&p);
-        assert!(codes.contains(&sign) && codes.contains(&rest), "{value}");
+        for code in [sign, rest] {
+            assert_eq!(glyphs(&p, code).count(), 1, "{value}");
+        }
     }
 }
 
@@ -151,7 +157,7 @@ fn hidden_chord_head_supplies_the_note_value() {
     let head = "<note><chord/><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>";
     let lead = r#"<note print-object="no"><pitch><step>B</step><octave>3</octave></pitch><duration>2</duration><type>half</type></note>"#;
     let p = bar(&format!("{lead}{head}"));
-    assert_eq!(glyphs(&p).iter().filter(|&&code| code == 0xe0a3).count(), 1);
+    assert_eq!(glyphs(&p, 0xe0a3).count(), 1);
     let orphan = format!("<score-partwise><part><measure>{head}</measure></part></score-partwise>");
     assert!(Score::parse(&orphan).is_err());
 }
@@ -172,11 +178,8 @@ fn grace_keeps_its_flag_and_lower_slur_between_beamed_notes() {
             .iter()
             .any(|i| matches!(i.shape, Shape::Line { dx, weight, .. } if dx > 2. && weight > 0.4))
     );
-    assert!(
-        p.items
-            .iter()
-            .any(|i| matches!(i.shape, Shape::Glyph { code: 0xe242, scale, .. } if scale < 1.))
-    );
+    let flag = glyphs(&p, 0xe242).next().unwrap();
+    assert!(matches!(flag.shape, Shape::Glyph { scale, .. } if scale < 1.));
     assert!(
         p.items
             .iter()
@@ -217,7 +220,7 @@ fn nested_slurs_and_ties_keep_their_sides_across_systems() {
         "quarter",
         r#"<notations><slur type="start" number="2" placement="below"/></notations>"#,
     );
-    let p = music(&format!(
+    let p = part(&format!(
         "<measure>{start}{inner}</measure><measure>{}{stop}</measure>",
         inner.replace("start", "stop")
     ))
@@ -240,17 +243,11 @@ fn hidden_attributes_still_set_the_key_and_pitch() {
     <clef print-object="no"><sign>F</sign><line>4</line></clef></attributes>
     <note><pitch><step>F</step><alter>1</alter><octave>3</octave></pitch><duration>1</duration><type>eighth</type><stem>none</stem></note>"#,
     );
-    let head = p
-        .items
-        .iter()
-        .find(|i| matches!(i.shape, Shape::Glyph { code: 0xe0a4, .. }))
-        .unwrap();
+    let head = glyphs(&p, 0xe0a4).next().unwrap();
     assert_eq!(head.y, p.bars[0].y + 1.);
-    assert!(
-        !glyphs(&p)
-            .iter()
-            .any(|c| matches!(c, 0xe062 | 0xe088 | 0xe262 | 0xe240 | 0xe241))
-    );
+    for code in [0xe062, 0xe088, 0xe262, 0xe240, 0xe241] {
+        assert_eq!(glyphs(&p, code).count(), 0);
+    }
     let [left, _, right, _] = head.bounds();
     assert!(!p.items.iter().any(|i| matches!(i.shape, Shape::Line { dx: 0., .. }) && (left..=right).contains(&i.x)));
 }
@@ -267,12 +264,15 @@ fn meter_and_mixed_tempo_runs_use_music_outlines() {
     <direction><direction-type><metronome>
         <beat-unit>16th</beat-unit><beat-unit-dot/><beat-unit-dot/><beat-unit>32nd</beat-unit>
     </metronome></direction-type></direction>"#);
-    let codes = glyphs(&p);
-    assert_eq!(codes.iter().filter(|&&c| c == 0xe08c).count(), 2);
-    for code in [0xeca5, 0xeca9, 0xecab] {
-        assert!(codes.contains(&code));
+    for (code, count) in [
+        (0xe08c, 2),
+        (0xeca5, 1),
+        (0xeca9, 1),
+        (0xecab, 1),
+        (0xecb7, 3),
+    ] {
+        assert_eq!(glyphs(&p, code).count(), count);
     }
-    assert_eq!(codes.iter().filter(|&&c| c == 0xecb7).count(), 3);
     let svg = p.svg();
     assert!(
         svg.contains("Allegro")
@@ -292,7 +292,7 @@ fn a_numbered_slur_can_end_in_another_voice() {
         "quarter",
         r#"<voice>1</voice><notations><slur type="stop" number="1"/></notations>"#,
     );
-    let p = music(&format!(
+    let p = part(&format!(
         "<measure>{a}</measure><measure>{b}</measure><measure>{}</measure>",
         note("quarter", "")
     ))

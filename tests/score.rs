@@ -1,15 +1,10 @@
+mod common;
+use common::part;
 use stand_engraver::{Page, Score, Shape};
-
-fn score(measures: &str) -> Score {
-    Score::parse(&format!(
-        "<score-partwise><part>{measures}</part></score-partwise>"
-    ))
-    .unwrap()
-}
 
 #[test]
 fn guitar_low_e_and_lyric() {
-    let pages = score(r#"<measure id="pickup">
+    let pages = part(r#"<measure id="pickup">
         <attributes><clef><sign>G</sign><clef-octave-change>-1</clef-octave-change></clef></attributes>
         <note id="bass"><pitch><step>E</step><octave>2</octave></pitch><duration>1</duration>
         <type>quarter</type><lyric><text>A &amp; B</text></lyric></note></measure>"#).layout(60.,80.);
@@ -48,7 +43,7 @@ fn reflow_keeps_written_bars_chords_and_ties() {
         )
     };
     let bars = (0..12).map(measure).collect::<String>();
-    let music = score(&bars);
+    let music = part(&bars);
     let pages = music.layout(36., 40.);
     assert!(pages.len() > music.layout(100., 140.).len());
     let anchors: Vec<_> = pages.iter().flat_map(|p| &p.bars).collect();

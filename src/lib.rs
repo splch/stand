@@ -1,4 +1,4 @@
-//! Lay out a written score in staff spaces. One space is the distance between staff lines.
+//! Lay out a score in staff spaces, the distance between adjacent staff lines.
 #![forbid(unsafe_code)]
 mod font;
 mod layout;
@@ -16,14 +16,14 @@ pub use views::{LayoutOptions, NotationMode, Wind};
 
 const TICKS_PER_QUARTER: u32 = 65_536;
 
-/// A parsed score that can reflow without rereading the MusicXML.
+/// A parsed score that reflows without rereading the MusicXML.
 #[derive(Clone)]
 pub struct Score {
-    /// Warnings from XML and MusicXML repairs.
+    /// Repairs to the XML and MusicXML.
     pub warnings: Vec<String>,
     pub title: String,
     pub composer: String,
-    /// Vertical space reserved for a host-drawn first-page figure, in staff spaces.
+    /// Staff spaces reserved on the first page for a figure the host draws.
     pub figure_height: f32,
     pub frames: Vec<(String, Vec<i16>)>,
     pub tuning: String,
@@ -32,7 +32,7 @@ pub struct Score {
     bars: Vec<Bar>,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Staff {
     clef: u16,
     hide_clef: bool,
@@ -132,7 +132,7 @@ struct Note {
     dx: f32,
 }
 
-#[derive(Clone)]
+#[derive(Clone, Default)]
 struct Head {
     pitch: Option<Pitch>,
     color: Option<u8>,
@@ -149,7 +149,7 @@ struct Head {
     symbol: Option<u16>,
 }
 
-/// A rendered page. Coordinates start at the top left and increase rightward and downward.
+/// A laid-out page, measured rightward and downward from the top left.
 #[derive(Default)]
 pub struct Page {
     pub large_print: bool,
@@ -157,20 +157,20 @@ pub struct Page {
     pub height: f32,
     pub bars: Vec<Anchor>,
     pub items: Vec<Item>,
-    /// Vertical ink bounds in page units, in system order.
+    /// Top and bottom of the ink in each system.
     pub systems: Vec<(f32, f32)>,
     pub header: Option<(f32, f32)>,
     pub figure: Option<(f32, f32)>,
     pub staves: usize,
-    /// Item ranges of staves with their key and TAB string count.
+    /// Each staff's item range, key and TAB string count.
     pub groups: Vec<(usize, usize, i8, u8)>,
 }
 
-/// One printed bar across all parts, from the top staff line to the bottom one.
+/// One printed bar, from the top staff line of the first part to the bottom line of the last.
 pub struct Anchor {
-    /// Source measure IDs for all parts and all bars in a multimeasure rest.
+    /// Source measure IDs from every part and every bar of a multimeasure rest.
     pub ids: Vec<String>,
-    /// Number of written bars this rectangle covers.
+    /// Written bars this rectangle covers.
     pub count: usize,
     /// Zero-based index into [`Page::systems`].
     pub system: usize,
