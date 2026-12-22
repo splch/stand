@@ -92,13 +92,8 @@ impl Pitch {
         let degree = [0, 2, 4, 5, 7, 9, 11, 12]
             .iter()
             .position(|&v| v == midi - base)?;
-        let mask: usize = masks[degree];
-        Some(
-            (0..holes)
-                .rev()
-                .map(|i| ['○', '●'][(mask >> i) & 1])
-                .collect(),
-        )
+        let mask = format!("{:0holes$b}", masks[degree]);
+        Some(mask.replace('0', "○").replace('1', "●"))
     }
 }
 
@@ -146,16 +141,13 @@ impl Staff {
                 delta -= 2;
             }
         }
-        let sign = accidental_text(delta);
-        format!("{sign}{}", degree + 1)
+        format!("{}{}", accidental_text(delta), degree + 1)
     }
 }
 
 pub(super) fn accidental_text(a: i8) -> &'static str {
-    ["𝄫", "♭↓", "♭", "↓", "", "↑", "♯", "♯↑", "𝄪"]
-        .get((a + 4) as usize)
-        .copied()
-        .unwrap_or("?")
+    let names = ["𝄫", "♭↓", "♭", "↓", "", "↑", "♯", "♯↑", "𝄪"];
+    names.get((a + 4) as usize).unwrap_or(&"?")
 }
 
 // One color for each letter from C to B.
@@ -175,10 +167,8 @@ pub(super) fn half_width(n: &Note, s: Staff) -> f32 {
 pub(super) fn extensions(n: &Note) -> (usize, usize) {
     let power = (2 - n.value).max(0) as usize;
     let beats = 1 << power;
-    (
-        2 * beats - (beats >> n.dots.min(power)) - 1,
-        n.dots.saturating_sub(power),
-    )
+    let dashes = 2 * beats - (beats >> n.dots.min(power)) - 1;
+    (dashes, n.dots.saturating_sub(power))
 }
 
 impl Page {
@@ -195,11 +185,9 @@ impl Page {
             self.put(x, y, Shape::Digit { text, id });
             for k in 0..octave.unsigned_abs() {
                 let offset = 1.5 + f32::from(k) * 0.84;
-                let y = if octave > 0 {
-                    y - offset
-                } else {
-                    y + offset + f32::from((n.value - 2).max(0)) * 0.6
-                };
+                let lines = f32::from((n.value - 2).max(0)) * 0.6;
+                let up = octave > 0;
+                let y = if up { y - offset } else { y + offset + lines };
                 self.put(x, y, Shape::Dot);
             }
             let top = y - 1.4 - f32::from(octave.max(0)) * 0.84;
@@ -251,7 +239,7 @@ impl Score {
             score.frames.clear();
             score.groups.clear();
             score.names = vec![String::new()];
-            score.short = vec![String::new()];
+            score.short = score.names.clone();
             score.bars.iter_mut().for_each(|b| b.chart(opt.mode));
             return Cow::Owned(score);
         }
@@ -271,19 +259,15 @@ impl Score {
                 });
             }
             // Drop ties that end in a hidden voice.
-            let notes = score.bars.iter().flat_map(|b| &b.notes);
-            let ends: BTreeSet<_> = notes
-                .flat_map(|n| &n.heads)
-                .filter_map(|h| h.tie.1)
-                .collect();
+            let heads = score.bars.iter().flat_map(|b| &b.notes);
+            let heads = heads.flat_map(|n| &n.heads);
+            let ends: BTreeSet<_> = heads.filter_map(|h| h.tie.1).collect();
             let notes = score.bars.iter_mut().flat_map(|b| &mut b.notes);
             for h in notes.flat_map(|n| &mut n.heads) {
                 h.tie.0 = h.tie.0.filter(|tie| ends.contains(tie));
             }
         }
-        for b in &mut score.bars {
-            b.apply_view(opt);
-        }
+        score.bars.iter_mut().for_each(|b| b.apply_view(opt));
         Cow::Owned(score)
     }
 }
@@ -318,8 +302,9 @@ impl Bar {
 
     fn apply_view(&mut self, opt: &LayoutOptions) {
         use NotationMode::*;
-        for n in &mut self.notes {
-            let s = self.staves[n.staff];
+        let mut notes = std::mem::take(&mut self.notes);
+        for n in &mut notes {
+            let s = self.staff_at(n.staff, n.time);
             if !s.pitched() {
                 continue;
             }
@@ -347,20 +332,22 @@ impl Bar {
                 if opt.colors {
                     h.color = Some(LETTERS[p.step]);
                 }
-                let mut add = |kind: &str, text| {
-                    let mut mark = Mark::new(n.staff, n.time, kind, text, true);
-                    mark.dx = n.dx;
-                    self.marks.push(mark);
+                let mut add = |kind, text: &str| {
+                    self.mark(n.staff, n.time, kind, text, true);
+                    self.marks.last_mut().unwrap().dx = n.dx;
                 };
                 if opt.names {
-                    add("name", pitch_name(p.step, p.alter));
+                    add("name", &pitch_name(p.step, p.alter));
                 }
                 if let Some(label) = opt.wind.and_then(|w| p.wind(w)) {
-                    add("wind", label);
+                    add("wind", &label);
                 }
             }
         }
-        for s in self.staves.iter_mut().filter(|s| s.pitched()) {
+        self.notes = notes;
+        let changes = self.clefs.iter_mut().map(|c| &mut c.2);
+        let staves = self.staves.iter_mut().chain(changes);
+        for s in staves.filter(|s| s.pitched()) {
             s.mode = opt.mode;
             if opt.mode == Jianpu {
                 s.grand = false;
@@ -369,6 +356,11 @@ impl Bar {
             if opt.mode == Chant {
                 s.lines = 4;
                 s.line = s.line.min(4);
+                s.clef = match s.clef {
+                    0xe05c => 0xe906,
+                    0xe062 => 0xe902,
+                    clef => clef,
+                };
             }
         }
         if opt.mode == Chant {

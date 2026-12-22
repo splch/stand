@@ -36,11 +36,17 @@ pub(super) fn hidden(node: Node) -> bool {
 fn applies(node: Node, staff: usize) -> bool {
     attr::<usize>(node, "number").is_none_or(|n| n == staff + 1)
 }
-pub(super) fn span(node: Node, tags: &[&str]) -> (bool, bool) {
-    let at = |end| {
-        node.descendants()
-            .any(|n| tags.contains(&n.tag_name().name()) && n.attribute("type") == Some(end))
-    };
+fn typed<'a, 'input>(
+    n: Node<'a, 'input>,
+    tag: &str,
+    kind: &str,
+) -> impl Iterator<Item = Node<'a, 'input>> {
+    n.descendants()
+        .filter(move |e| e.has_tag_name(tag) && e.attribute("type") == Some(kind))
+}
+// Whether any of these tags starts and stops here.
+pub(super) fn span(n: Node, tags: &[&str]) -> (bool, bool) {
+    let at = |end| tags.iter().any(|t| typed(n, t, end).next().is_some());
     (at("start"), at("stop"))
 }
 
@@ -98,13 +104,12 @@ fn note_value(n: Node, chord: &Chord) -> Result<(i8, usize), String> {
 
 // Numbered notation encodes octave dots in the lyric color.
 fn octave_dots(lyric: Node) -> i8 {
-    if lyric.attribute("name") != Some("note numbers") {
-        return 0;
-    }
-    let color = lyric.attribute("color").unwrap_or("");
-    match u16::from_str_radix(color.trim_start_matches("#00"), 16) {
-        Ok(code @ 257..=260) => (code - 256) as i8,
-        Ok(code @ 513..=516) => -((code - 512) as i8),
+    let named = lyric.attribute("name") == Some("note numbers");
+    let color = lyric.attribute("color").filter(|_| named).unwrap_or("");
+    let code = u16::from_str_radix(color.trim_start_matches("#00"), 16);
+    match code.unwrap_or(0).to_be_bytes() {
+        [1, n @ 1..=4] => n as i8,
+        [2, n @ 1..=4] => -(n as i8),
         _ => 0,
     }
 }
@@ -140,7 +145,7 @@ fn beams(n: Node) -> [Beam; 8] {
     let mut levels = [Beam::None; 8];
     for beam in children(n, "beam") {
         if let Some(level) = levels.get_mut(usize::from(number(beam)).wrapping_sub(1)) {
-            *level = match beam.text().unwrap_or("").trim() {
+            *level = match text(beam, "beam") {
                 "begin" => Beam::Begin,
                 "continue" => Beam::Continue,
                 "end" => Beam::End,
@@ -161,6 +166,24 @@ fn rest_position(n: Node) -> Option<f32> {
     Some(f32::from(-7 * i16::from(octave) - step) / 2.)
 }
 
+// Articulations, ornaments and techniques, in stacking order.
+#[rustfmt::skip]
+const SIGNS: &[(&str, u16)] = &[
+    ("down-bow", 0xe610), ("up-bow", 0xe612), ("tenuto", 0xe4a4), ("strong-accent", 0xe4ac),
+    ("trill-mark", 0xe566), ("turn", 0xe567), ("fermata", 0xe4c0), ("mordent", 0xe56d),
+    ("inverted-mordent", 0xe56c), ("accent", 0xe4a0), ("staccato", 0xe4a2),
+    ("detached-legato", 0xe4a2), ("detached-legato", 0xe4a4), ("staccatissimo", 0xe4a6),
+    ("inverted-turn", 0xe568), ("breath-mark", 0xe4ce), ("caesura", 0xe4d1), ("spiccato", 0xe4a6),
+    ("soft-accent", 0xed40), ("harmonic", 0xe614), ("open-string", 0xe614), ("open", 0xe614),
+    ("stopped", 0xe5e5), ("snap-pizzicato", 0xe631), ("thumb-position", 0xe624),
+    ("double-tongue", 0xe5f0), ("triple-tongue", 0xe5f2), ("vertical-turn", 0xe56a),
+    ("inverted-vertical-turn", 0xe56b), ("shake", 0xe56e), ("haydn", 0xe56f),
+    ("schleifer", 0xe587), ("stress", 0xe4b6), ("unstress", 0xe4b7), ("half-muted", 0xe5e6),
+    ("fingernails", 0xe636), ("golpe", 0xe842), ("heel", 0xe661), ("toe", 0xe664),
+    ("scoop", 0xe5d0), ("doit", 0xe5d5), ("falloff", 0xe5d7), ("plop", 0xe5e0), ("flip", 0xe5e1),
+    ("smear", 0xe5e2), ("brass-bend", 0xe5e3),
+];
+
 #[derive(Clone, Copy)]
 struct Chord<'a, 'input> {
     first: Node<'a, 'input>,
@@ -175,11 +198,8 @@ impl Note {
         let stem = inherited(n, first, "stem");
         let grace = children(first, "grace").next();
         let kind = children(first, "type").next();
-        let tuplet = n.descendants().find(|e| {
-            e.has_tag_name("tuplet")
-                && e.attribute("type") == Some("start")
-                && !e.parent().is_some_and(hidden)
-        });
+        let mut tuplets = typed(n, "tuplet", "start");
+        let tuplet = tuplets.find(|e| !e.parent().is_some_and(hidden));
         let tuplet = tuplet.map(|e| Tuplet {
             number: number(e),
             text: match (e.attribute("show-number"), text(n, "actual-notes")) {
@@ -216,55 +236,7 @@ impl Note {
     }
 
     fn notations(&mut self, n: Node) {
-        let marks = [
-            ("down-bow", 0xe610),
-            ("up-bow", 0xe612),
-            ("tenuto", 0xe4a4),
-            ("strong-accent", 0xe4ac),
-            ("trill-mark", 0xe566),
-            ("turn", 0xe567),
-            ("fermata", 0xe4c0),
-            ("mordent", 0xe56d),
-            ("inverted-mordent", 0xe56c),
-            ("accent", 0xe4a0),
-            ("staccato", 0xe4a2),
-            ("detached-legato", 0xe4a2),
-            ("detached-legato", 0xe4a4),
-            ("staccatissimo", 0xe4a6),
-            ("inverted-turn", 0xe568),
-            ("breath-mark", 0xe4ce),
-            ("caesura", 0xe4d1),
-            ("spiccato", 0xe4a6),
-            ("soft-accent", 0xed40),
-            ("harmonic", 0xe614),
-            ("open-string", 0xe614),
-            ("open", 0xe614),
-            ("stopped", 0xe5e5),
-            ("snap-pizzicato", 0xe631),
-            ("thumb-position", 0xe624),
-            ("double-tongue", 0xe5f0),
-            ("triple-tongue", 0xe5f2),
-            ("vertical-turn", 0xe56a),
-            ("inverted-vertical-turn", 0xe56b),
-            ("shake", 0xe56e),
-            ("haydn", 0xe56f),
-            ("schleifer", 0xe587),
-            ("stress", 0xe4b6),
-            ("unstress", 0xe4b7),
-            ("half-muted", 0xe5e6),
-            ("fingernails", 0xe636),
-            ("golpe", 0xe842),
-            ("heel", 0xe661),
-            ("toe", 0xe664),
-            ("scoop", 0xe5d0),
-            ("doit", 0xe5d5),
-            ("falloff", 0xe5d7),
-            ("plop", 0xe5e0),
-            ("flip", 0xe5e1),
-            ("smear", 0xe5e2),
-            ("brass-bend", 0xe5e3),
-        ];
-        for (tag, mut code) in marks {
+        for &(tag, mut code) in SIGNS {
             let Some(e) = n.descendants().find(|e| e.has_tag_name(tag)) else {
                 continue;
             };
@@ -298,11 +270,10 @@ impl Note {
                 }
                 "non-arpeggiate" => self.arpeggio = Some(Arpeggio::Bracket),
                 "accidental-mark" => {
-                    let Some(code) = named_accidental(e.text().unwrap_or("").trim()) else {
-                        continue;
-                    };
                     let ornament = |m: &u16| matches!(m, 0xe566..=0xe56d);
-                    if let Some(i) = self.marks.iter().rposition(ornament) {
+                    if let Some(code) = named_accidental(text(e, "accidental-mark"))
+                        && let Some(i) = self.marks.iter().rposition(ornament)
+                    {
                         self.marks.insert(i + 1, code);
                     }
                 }
@@ -342,6 +313,11 @@ fn latest<T: Copy>(changes: &[(usize, u32, T)], staff: usize, time: u32) -> Opti
 }
 
 impl Bar {
+    pub fn mark(&mut self, staff: usize, time: u32, kind: &str, text: &str, below: bool) {
+        self.marks
+            .push(Mark::new(staff, time, kind, text.into(), below));
+    }
+
     pub fn staff_at(&self, staff: usize, time: u32) -> Staff {
         latest(&self.clefs, staff, time).unwrap_or(self.staves[staff])
     }
@@ -388,9 +364,7 @@ impl Bar {
                 "repeat" => {
                     self.end = "repeat".into();
                     if let Some(times) = e.attribute("times").filter(|s| *s != "2") {
-                        let label = format!("×{times}");
-                        self.marks
-                            .push(Mark::new(0, u32::MAX, "words", label, false));
+                        self.mark(0, u32::MAX, "words", &format!("×{times}"), false);
                     }
                 }
                 "bar-style" if matches!(n.attribute("location"), None | Some("right")) => {
@@ -442,6 +416,7 @@ struct End {
 // Cursor and staff state for one part. Chords reset at each bar.
 struct Part<'a, 'input> {
     log: Option<&'a mut Vec<String>>, // none in strict mode
+    number: usize,
     offset: usize,
     staves: Vec<Staff>,
     strings: u8,
@@ -460,6 +435,7 @@ struct Part<'a, 'input> {
 
 impl<'a, 'input> Part<'a, 'input> {
     fn new(
+        number: usize,
         part: Node<'a, 'input>,
         name: Option<Node<'a, 'input>>,
         offset: usize,
@@ -468,6 +444,7 @@ impl<'a, 'input> Part<'a, 'input> {
     ) -> Self {
         let staff = Staff {
             clef: 0xe050,
+            pitch: 32,
             lines: 5,
             line: 2,
             size: 1.,
@@ -492,6 +469,7 @@ impl<'a, 'input> Part<'a, 'input> {
             .collect();
         Self {
             log,
+            number,
             offset,
             staves,
             strings: strings.unwrap_or(0).min(12),
@@ -509,11 +487,14 @@ impl<'a, 'input> Part<'a, 'input> {
         }
     }
 
-    // Log a repair, or fail in strict mode.
-    fn repair(&mut self, n: Node, error: &str, repair: &str) -> Result<(), String> {
-        let log = self.log.as_deref_mut().ok_or(error)?;
+    // Log a defect to repair, or fail in strict mode.
+    fn repair(&mut self, defect: &str) -> Result<(), String> {
+        let log = self.log.as_deref_mut().ok_or(defect)?;
         if log.len() < 16 {
-            log.push(format!("byte {}: {repair}", n.range().start));
+            log.push(format!(
+                "part {}, measure {}: {defect}",
+                self.number, self.bar
+            ));
         }
         Ok(())
     }
@@ -593,9 +574,9 @@ impl<'a, 'input> Part<'a, 'input> {
                     marks::read(n, b, self.offset + j, at, frames);
                 }
                 "note" => {
-                    if let Err(e) = self.note(n, b, dt) {
-                        // What was read so far keeps its time, as a rest if it has no head.
-                        self.repair(n, &e, &format!("could not read a note: {e}"))?;
+                    // A note that fails keeps its time, as a rest if it has no head.
+                    if let Err(defect) = self.note(n, b, dt) {
+                        self.repair(&defect)?;
                     }
                 }
                 _ => (),
@@ -627,7 +608,7 @@ impl<'a, 'input> Part<'a, 'input> {
             && !has(n, "chord")
             && let Some(v) = value(text(n, "type"))
         {
-            self.repair(n, "", "inferred the duration from the note value")?;
+            self.repair("missing duration")?;
             let dots = 2. - 0.5_f64.powi(children(n, "dot").count() as i32);
             return Ok(2_f64.powi(2 - i32::from(v)) * dots * tuplet_ratio(n));
         }
@@ -668,43 +649,36 @@ impl<'a, 'input> Part<'a, 'input> {
         for c in children(n, "clef") {
             let j = attr::<usize>(c, "number").unwrap_or(1).wrapping_sub(1);
             let Some(s) = self.staves.get_mut(j) else {
-                let repair = "ignored a clef on a missing staff";
-                self.repair(c, "invalid clef staff", repair)?;
+                self.repair("clef on a missing staff")?;
                 continue;
             };
-            s.hide_clef = hidden(c);
-            s.strings = 0;
-            s.paired = false;
             let sign = text(c, "sign");
+            let tab = sign == "TAB";
+            s.hide_clef = hidden(c) || sign == "none";
+            s.strings = if tab { 6.max(self.strings) } else { 0 };
+            s.paired = tab && j > 0;
             let line = match sign {
                 "F" => 4,
                 "C" => 3,
                 _ => 2,
             };
             s.line = parsed(c, "line").unwrap_or(line).clamp(1, 5);
-            s.clef = match (sign, text(c, "clef-octave-change")) {
-                ("G", "-2") => 0xe051,
-                ("G", "2") => 0xe054,
-                ("F", "-2") => 0xe063,
-                ("F", "2") => 0xe066,
-                ("C", "-1") => 0xe05d,
-                ("G", "-1") => 0xe052,
-                ("G", "1") => 0xe053,
-                ("G", _) => 0xe050,
-                ("F", "-1") => 0xe064,
-                ("F", "1") => 0xe065,
-                ("F", _) => 0xe062,
-                ("C", _) => 0xe05c,
-                ("percussion", _) => 0xe069,
-                ("TAB", _) => {
-                    s.strings = 6.max(self.strings);
-                    s.paired = j > 0;
-                    0xe06d
-                }
-                ("none", _) => {
-                    s.hide_clef = true;
-                    0xe050
-                }
+            // The code, and the pitch on the clef's line.
+            (s.clef, s.pitch) = match (sign, text(c, "clef-octave-change")) {
+                ("G", "-2") => (0xe051, 18),
+                ("G", "-1") => (0xe052, 25),
+                ("G", "1") => (0xe053, 39),
+                ("G", "2") => (0xe054, 46),
+                ("G" | "none", _) => (0xe050, 32),
+                ("F", "-2") => (0xe063, 10),
+                ("F", "-1") => (0xe064, 17),
+                ("F", "1") => (0xe065, 31),
+                ("F", "2") => (0xe066, 38),
+                ("F", _) => (0xe062, 24),
+                ("C", "-1") => (0xe05d, 21),
+                ("C", _) => (0xe05c, 28),
+                ("percussion", _) => (0xe069, 32),
+                ("TAB", _) => (0xe06d, 32),
                 _ => return Err("unsupported clef".into()),
             };
             if now > 0 {
@@ -762,29 +736,27 @@ impl<'a, 'input> Part<'a, 'input> {
 
     fn note(&mut self, n: Node<'a, 'input>, b: &mut Bar, dt: f64) -> Result<(), String> {
         self.figures = 0.;
-        let orphan = self.lead.is_none() && has(n, "chord");
-        if orphan {
-            let repair = "read a chord note with no main note as one";
-            self.repair(n, "orphan chord", repair)?;
+        let follows = has(n, "chord");
+        if follows && self.lead.is_none() {
+            self.repair("chord note without a main note")?;
         }
         // Hidden heads still set the onset and advance the cursor.
-        if !has(n, "chord") || orphan {
-            self.lead = Some(Chord {
-                first: n,
-                duration: dt,
-                onset: ticks(self.time),
-                start: b.notes.len(),
-            });
+        let chord = self.lead.filter(|_| follows).unwrap_or(Chord {
+            first: n,
+            duration: dt,
+            onset: ticks(self.time),
+            start: b.notes.len(),
+        });
+        self.lead = Some(chord);
+        if chord.first == n {
             self.advance(b, dt);
         }
-        let chord = self.lead.ok_or("orphan chord")?;
         if hidden(n) {
             return Ok(());
         }
         let mut j = parsed::<usize>(n, "staff").unwrap_or(1).wrapping_sub(1);
         if j >= self.staves.len() {
-            let repair = "moved a note from a missing staff";
-            self.repair(n, "invalid note staff", repair)?;
+            self.repair("note on a missing staff")?;
             j = self.staves.len() - 1;
         }
         let (repeat, slash) = self.styles[j];
@@ -800,7 +772,7 @@ impl<'a, 'input> Part<'a, 'input> {
         for d in children(n, "notations").flat_map(|c| children(c, "dynamics")) {
             let (kind, label) = marks::dynamics(d);
             let below = d.attribute("placement") != Some("above");
-            b.marks.push(Mark::new(index, onset, kind, label, below));
+            b.mark(index, onset, kind, &label, below);
         }
         let id = match inherited(n, chord.first, "voice") {
             "" => "1",
@@ -819,21 +791,17 @@ impl<'a, 'input> Part<'a, 'input> {
         };
         let after = ticks(self.time).max(onset);
         for (tag, turn) in [
-            ("delayed-turn", '\u{e567}'),
-            ("delayed-inverted-turn", '\u{e568}'),
+            ("delayed-turn", "\u{e567}"),
+            ("delayed-inverted-turn", "\u{e568}"),
         ] {
             if has(n, tag) {
-                let at = onset.midpoint(after);
-                b.marks
-                    .push(Mark::new(index, at, "ornament", turn.into(), false));
+                b.mark(index, onset.midpoint(after), "ornament", turn, false);
             }
         }
-        for e in n.descendants().filter(|e| e.has_tag_name("tuplet")) {
+        for e in typed(n, "tuplet", "stop") {
             let open = |a: &&mut Tuplet| a.number == number(e) && a.end.is_none();
             let mut starts = b.notes.iter_mut().rev().filter(|a| a.voice == voice);
-            if e.attribute("type") == Some("stop")
-                && let Some(t) = starts.find_map(|a| a.tuplet.as_mut().filter(open))
-            {
+            if let Some(t) = starts.find_map(|a| a.tuplet.as_mut().filter(open)) {
                 t.end = Some(onset);
             }
         }
@@ -899,10 +867,9 @@ impl<'a, 'input> Part<'a, 'input> {
                 }),
             });
         }
-        if has(n, "rest") {
+        let mut h = if has(n, "rest") {
             return Ok(());
-        }
-        let mut h = if staff.strings > 0 {
+        } else if staff.strings > 0 {
             tab::fret(n, staff)?
         } else if has(n, "unpitched") {
             let instrument = children(n, "instrument").next();
@@ -933,10 +900,7 @@ impl<'a, 'input> Part<'a, 'input> {
         let shape = children(n, "notehead").next().unwrap_or(n);
         h.color = color(shape).or(color(n));
         h.parentheses = shape.attribute("parentheses") == Some("yes");
-        let tied = |ty| {
-            n.descendants()
-                .find(|e| e.has_tag_name("tied") && e.attribute("type") == Some(ty))
-        };
+        let tied = |kind| typed(n, "tied", kind).next();
         h.let_ring = tied("let-ring").is_some();
         h.tie_side = tied("start").or(tied("stop")).and_then(side);
         h.symbol = match text(n, "notehead") {
@@ -968,11 +932,11 @@ impl<'a, 'input> Part<'a, 'input> {
         let written = text(n, "octave");
         let octave = written.parse().unwrap_or(i8::MIN);
         if !(0..=9).contains(&octave) {
-            let error = format!("bad octave '{written}'");
+            let defect = format!("bad octave '{written}'");
             if !matches!(octave, -1 | 10) {
-                return Err(error);
+                return Err(defect);
             }
-            self.repair(n, &error, &format!("kept out-of-range octave {octave}"))?;
+            self.repair(&defect)?;
         }
         let alter = alteration(text(n, "alter"))?;
         let pitch = Pitch {
@@ -984,8 +948,7 @@ impl<'a, 'input> Part<'a, 'input> {
         let name = text(n, "accidental");
         let mut code = named_accidental(name);
         if code.is_none() && !name.is_empty() {
-            let repair = format!("replaced accidental '{name}'");
-            self.repair(n, "unsupported accidental", &repair)?;
+            self.repair(&format!("unsupported accidental '{name}'"))?;
             code = Some(accidental(alter));
         }
         let asks = |mark| sign.attribute(mark) == Some("yes");
@@ -1006,10 +969,8 @@ impl<'a, 'input> Part<'a, 'input> {
 
 // Set the trill sign as the label of its wavy line, with any accidental.
 fn trills(n: Node, note: &mut Note, marks: &mut Vec<Mark>, after: u32) {
-    let mut waves = n
-        .descendants()
-        .filter(|e| e.has_tag_name("wavy-line"))
-        .peekable();
+    let waves = n.descendants().filter(|e| e.has_tag_name("wavy-line"));
+    let mut waves = waves.peekable();
     while let Some(e) = waves.next() {
         let (start, last) = (e.attribute("type") == Some("start"), waves.peek().is_none());
         let mut label = String::new();
@@ -1038,9 +999,8 @@ fn trills(n: Node, note: &mut Note, marks: &mut Vec<Mark>, after: u32) {
 
 impl Score {
     pub fn has_tab(&self) -> bool {
-        self.bars
-            .iter()
-            .any(|b| b.staves.iter().any(|s| s.strings > 0))
+        let mut staves = self.bars.iter().flat_map(|b| &b.staves);
+        staves.any(|s| s.strings > 0)
     }
 
     /// Read partwise MusicXML, recording repairs in [`Score::warnings`].
@@ -1061,11 +1021,8 @@ impl Score {
             return Err("expected score-partwise".into());
         }
         let creator = |kinds: &[&str]| {
-            let named = |n: &Node| {
-                n.has_tag_name("creator") && n.attribute("type").is_some_and(|t| kinds.contains(&t))
-            };
-            let name = root.descendants().find(named).and_then(|n| n.text());
-            name.unwrap_or("").to_owned()
+            let named = |kind: &&str| typed(root, "creator", kind).next()?.text();
+            kinds.iter().find_map(named).unwrap_or("").to_owned()
         };
         let page = credits(root);
         let credit = |kind, metadata: String| {
@@ -1098,10 +1055,8 @@ impl Score {
         for (p, part) in children(root, "part").enumerate() {
             let offset = score.names.len();
             let count = if recover && !has(part, "staves") && two_staves(part) {
-                score.warnings.push(format!(
-                    "part {}: inferred two staves from clefs and notes",
-                    p + 1
-                ));
+                let warning = format!("part {}: missing staff count", p + 1);
+                score.warnings.push(warning);
                 2
             } else {
                 parsed(part, "staves").unwrap_or(1)
@@ -1123,8 +1078,7 @@ impl Score {
             parts.insert(id, offset..=offset + count - 1);
             let paired = offset > 0 && id.is_some_and(|id| id.ends_with("-tab"));
             let log = recover.then_some(&mut score.warnings);
-            let mut state = Part::new(part, name, offset, count, log);
-            let mut measures = 0;
+            let mut state = Part::new(p + 1, part, name, offset, count, log);
             for (i, m) in children(part, "measure").enumerate() {
                 if p == 0 {
                     score.bars.push(Bar::default());
@@ -1144,9 +1098,8 @@ impl Score {
                 }
                 state.measure(m, b, &mut score.frames)?;
                 b.staves[offset].paired |= paired;
-                measures += 1;
             }
-            if measures != score.bars.len() {
+            if state.bar != score.bars.len() {
                 return Err("unequal parts".into());
             }
             pairs.append(&mut state.pairs);
@@ -1160,26 +1113,26 @@ impl Score {
             for m in &b.marks {
                 if matches!(m.kind.as_str(), "wedge" | "pedal" | "line" | "trill") {
                     let key = (m.staff, m.kind.clone(), m.line.number);
-                    lines.insert(key, (i, m.text != "stop"));
+                    if m.text == "stop" {
+                        lines.remove(&key);
+                    } else {
+                        lines.insert(key, i);
+                    }
                 }
             }
         }
-        for ((staff, kind, number), (i, open)) in lines {
-            if open {
-                let b = &mut score.bars[i];
-                let mut stop = Mark::new(staff, b.duration, &kind, "stop".into(), true);
-                stop.line.number = number;
-                b.marks.push(stop);
-            }
+        for ((staff, kind, number), i) in lines {
+            let b = &mut score.bars[i];
+            let mut stop = Mark::new(staff, b.duration, &kind, "stop".into(), true);
+            stop.line.number = number;
+            b.marks.push(stop);
         }
         if score.bars.is_empty() {
             return Err("no measures".into());
         }
         // Text lengths become skyline widths. Refuse pathological inputs before layout.
-        if root
-            .descendants()
-            .any(|n| n.is_text() && n.text().is_some_and(|s| s.len() > 8192))
-        {
+        let long = |n: Node| n.is_text() && n.text().is_some_and(|s| s.len() > 8192);
+        if root.descendants().any(long) {
             return Err("oversized text run".into());
         }
         spacing::prepare(&mut score.bars)?;
@@ -1192,14 +1145,14 @@ impl Score {
 fn credits<'a>(root: Node<'a, '_>) -> Vec<(&'a str, String)> {
     let mut lines = vec![];
     for c in children(root, "credit").filter(|c| attr(*c, "page").unwrap_or(1) == 1) {
-        let words = children(c, "credit-words");
-        let words: String = words.filter_map(|w| w.text()).collect();
-        let Some(first) = children(c, "credit-words").next() else {
+        let runs: Vec<_> = children(c, "credit-words").collect();
+        let Some(first) = runs.first() else {
             continue;
         };
+        let words: String = runs.iter().filter_map(|w| w.text()).collect();
         let place = first.attribute("justify").or(first.attribute("halign"));
-        let size = attr::<f32>(first, "font-size").unwrap_or(0.);
-        let height = attr::<f32>(first, "default-y").unwrap_or(f32::MAX);
+        let size = attr(*first, "font-size").unwrap_or(0_f32);
+        let height = attr(*first, "default-y").unwrap_or(f32::MAX);
         let role = match (text(c, "credit-type"), place) {
             ("", Some("center")) => "center",
             ("", Some("right")) => "composer",
@@ -1207,15 +1160,13 @@ fn credits<'a>(root: Node<'a, '_>) -> Vec<(&'a str, String)> {
         };
         lines.push((role, size, height, words.trim().to_owned()));
     }
-    let center = |l: &&(_, f32, _, _)| l.0 == "center";
     let titled = lines.iter().any(|l| l.0 == "title");
-    let largest = lines.iter().filter(center).map(|l| l.1).reduce(f32::max);
-    let first = lines
-        .iter()
-        .position(|l| l.0 == "center" && Some(l.1) == largest);
+    // The first of equals wins.
+    let centered = (0..lines.len()).rev().filter(|&i| lines[i].0 == "center");
+    let largest = centered.max_by(|&a, &b| lines[a].1.total_cmp(&lines[b].1));
     let top = lines.iter().map(|l| l.2).fold(0., f32::max);
     let role = |(i, (role, _, height, words))| match role {
-        "center" if !titled && Some(i) == first => ("title", words),
+        "center" if !titled && Some(i) == largest => ("title", words),
         // Lines at the foot of the page belong to no title.
         "center" if height * 4. < top => ("", words),
         "center" => ("subtitle", words),
@@ -1232,10 +1183,8 @@ fn tuning(root: Node) -> String {
             lines.push(line);
         }
     };
-    for d in root
-        .descendants()
-        .filter(|d| d.has_tag_name("staff-details"))
-    {
+    let details = |d: &Node| d.has_tag_name("staff-details");
+    for d in root.descendants().filter(details) {
         let mut strings: Vec<_> = children(d, "staff-tuning")
             .map(|t| {
                 let alter = alteration(text(t, "tuning-alter")).unwrap_or(0);
@@ -1264,21 +1213,21 @@ fn part_groups(root: Node, parts: &BTreeMap<Option<&str>, RangeInclusive<usize>>
     for n in children(root, "part-list").flat_map(|l| l.children()) {
         if n.has_tag_name("score-part") {
             let staves = parts.get(&n.attribute("id"));
-            open.iter_mut()
-                .for_each(|(_, inside)| inside.extend(staves));
+            for (_, inside) in &mut open {
+                inside.extend(staves);
+            }
         } else if n.attribute("type") == Some("start") {
             open.push((n, vec![]));
         } else if n.attribute("type") == Some("stop")
             && let Some(i) = open.iter().rposition(|o| number(o.0) == number(n))
         {
             let (start, inside) = open.remove(i);
-            let symbol = text(start, "group-symbol");
             if inside.len() > 1 {
                 let first = inside.iter().map(|r| *r.start()).min().unwrap();
                 let last = inside.iter().map(|r| *r.end()).max().unwrap();
                 groups.push(Group {
                     staves: first..=last,
-                    symbol: symbol.into(),
+                    symbol: text(start, "group-symbol").into(),
                     barline: text(start, "group-barline") == "yes",
                 });
             }

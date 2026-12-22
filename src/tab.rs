@@ -77,13 +77,8 @@ impl Page {
         let base = s.height() + 1.2;
         let mut dot = x + 1.3;
         if n.heads.is_empty() {
-            self.glyph(
-                x - font::glyph(n.rest()).0 * 0.85 / 2.,
-                base + 1.,
-                n.rest(),
-                0.85,
-                &n.id,
-            );
+            let left = x - font::glyph(n.rest()).0 * 0.85 / 2.;
+            self.glyph(left, base + 1., n.rest(), 0.85, &n.id);
         } else if n.has_stem() {
             self.line(x, base, 0., if n.value == 1 { 1.2 } else { 2.4 }, 0.13);
             if n.value >= 3 && !beamed {
@@ -245,8 +240,7 @@ pub fn effects(n: Node, b: &mut Bar, staff: usize, time: u32) {
                     text = c.into();
                 }
                 let below = e.attribute("placement") == Some("below");
-                b.marks
-                    .push(Mark::new(staff, time, "fingering", text, below));
+                b.mark(staff, time, "fingering", &text, below);
                 continue;
             }
             "other-technical" | "pluck" => e.text().unwrap_or(""),
@@ -282,13 +276,8 @@ pub fn effects(n: Node, b: &mut Bar, staff: usize, time: u32) {
     add(b, staff, time, &names.join(" "));
 }
 fn add(b: &mut Bar, staff: usize, time: u32, label: &str) {
-    if !label.is_empty()
-        && !b
-            .marks
-            .iter()
-            .any(|m| m.staff == staff && m.time == time && m.text == label)
-    {
-        b.marks
-            .push(Mark::new(staff, time, "effect", label.into(), false));
+    let same = |m: &Mark| m.staff == staff && m.time == time && m.text == label;
+    if !label.is_empty() && !b.marks.iter().any(same) {
+        b.mark(staff, time, "effect", label, false);
     }
 }

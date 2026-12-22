@@ -1,5 +1,5 @@
 use super::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const ACCIDENTAL_GAP: f32 = 0.52;
 pub(super) const LEDGER_EXTENSION: f32 = 0.49;
@@ -28,10 +28,8 @@ impl Head {
     // Room for brackets around the head and around its accidental.
     fn enclosures(&self, scale: f32) -> (f32, f32) {
         let room = |code| (font::glyph(code).0 + ENCLOSURE_GAP) * scale;
-        (
-            if self.parentheses { room(0xe26a) } else { 0. },
-            self.enclosure.map_or(0., room),
-        )
+        let head = if self.parentheses { room(0xe26a) } else { 0. };
+        (head, self.enclosure.map_or(0., room))
     }
     fn left(&self, half: f32, scale: f32) -> f32 {
         let (head, accidental) = self.enclosures(scale);
@@ -57,20 +55,14 @@ impl Note {
 
     fn stem_up(&self, height: f32) -> bool {
         self.stem.unwrap_or_else(|| {
-            self.grace
-                || self
-                    .heads
-                    .first()
-                    .zip(self.heads.last())
-                    .is_some_and(|(a, b)| a.y + b.y > height)
+            let ends = self.heads.first().zip(self.heads.last());
+            self.grace || ends.is_some_and(|(a, b)| a.y + b.y > height)
         })
     }
     pub(super) fn left_extent(&self) -> f32 {
         let half = font::glyph(head(self.value)).0 * self.scale() / 2.;
-        self.heads
-            .iter()
-            .map(|h| -h.left(half, self.scale()))
-            .fold(half, f32::max)
+        let extents = self.heads.iter().map(|h| -h.left(half, self.scale()));
+        extents.fold(half, f32::max)
     }
     pub(super) fn has_stem(&self) -> bool {
         !self.stemless && self.value > 0 && !self.heads.is_empty()
@@ -167,12 +159,9 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
         if b.notes.len() > 8192 || b.marks.len() > 2048 {
             return Err("measure too large".into());
         }
-        let mut voices = BTreeMap::new();
+        let mut voices = BTreeMap::<usize, BTreeSet<u32>>::new();
         for n in &b.notes {
-            voices
-                .entry(n.staff)
-                .or_insert_with(std::collections::BTreeSet::new)
-                .insert(n.voice);
+            voices.entry(n.staff).or_default().insert(n.voice);
         }
         let mut graces = BTreeMap::new();
         for n in b.notes.iter_mut().rev().filter(|n| n.grace) {
@@ -188,9 +177,7 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
                 n.polyphonic = true;
                 n.stem.get_or_insert(vs.first() == Some(&n.voice));
             }
-            let cluster = columns
-                .entry(n.cluster_key())
-                .or_insert_with(Cluster::default);
+            let cluster: &mut Cluster = columns.entry(n.cluster_key()).or_default();
             if cluster.heads.len() + n.heads.len() > 64 {
                 return Err("too many simultaneous notes".into());
             }
@@ -206,9 +193,8 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
                 let half = half + h.enclosures(scale).0;
                 if let Some(label) = &h.fret {
                     let half = tab::half_width(label);
-                    let right = frets
-                        .entry((n.staff, n.time, (h.y / tab::GAP).round() as u8))
-                        .or_insert(f32::NEG_INFINITY);
+                    let string = (n.staff, n.time, (h.y / tab::GAP).round() as u8);
+                    let right = frets.entry(string).or_insert(f32::NEG_INFINITY);
                     h.dx = (*right + 0.2 + half - n.dx).max(0.);
                     *right = n.dx + h.dx + half;
                     continue;
@@ -358,11 +344,9 @@ impl Bar {
             }
         }
         for m in &self.marks {
-            if matches!(
-                m.kind.as_str(),
-                "harmony" | "implied" | "effect" | "figures" | "wind" | "name"
-            ) && (m.time < self.duration || chart || m.kind == "figures")
-            {
+            let kinds = ["harmony", "implied", "effect", "figures", "wind", "name"];
+            let inside = m.time < self.duration || chart || m.kind == "figures";
+            if inside && kinds.contains(&m.kind.as_str()) {
                 let size = match (chart, large) {
                     (true, _) => 2.4,
                     (_, true) => 2.,
@@ -370,25 +354,21 @@ impl Bar {
                 };
                 let w = m.width(size) / 2. + 0.3;
                 cols.entry(m.time).or_default();
-                let row = (m.staff, m.kind.as_str(), 0);
-                labels
-                    .entry(m.time)
-                    .or_default()
-                    .push((row, w - m.dx, w + m.dx));
+                let row = labels.entry(m.time).or_default();
+                row.push(((m.staff, &m.kind, 0), w - m.dx, w + m.dx));
             }
         }
         for &(j, t, c) in &self.clefs {
-            if c.hide_clef || self.staves[j].mode == NotationMode::Jianpu {
-                continue;
+            if !c.hide_clef && self.staves[j].mode != NotationMode::Jianpu {
+                cols.entry(t).or_default().2 = 2.1;
             }
-            cols.entry(t).or_default().2 = 2.1;
         }
-        let mut min = 0.3
-            + if self.repeat {
-                self.repeat_x() + 1.6
-            } else {
-                self.meter_width()
-            };
+        let signs = if self.repeat {
+            self.repeat_x() + 1.6
+        } else {
+            self.meter_width()
+        };
+        let mut min = 0.3 + signs;
         if chart {
             cols.entry(0).or_default();
         }
@@ -424,11 +404,10 @@ impl Bar {
         }
         min = edges.values().map(|e| e.1).fold(min, f32::max);
         min += if self.end == "repeat" { 1.6 } else { 0.073 };
-        let keys = last.staves.iter().zip(&self.staves);
+        let staves = last.staves.iter().zip(&self.staves);
+        let keys = staves.map(|(a, b)| a.new_key(*b, |_, _, _| {}));
         Spacing {
-            key: keys
-                .map(|(a, b)| a.new_key(*b, |_, _, _| {}))
-                .fold(0., f32::max),
+            key: keys.fold(0., f32::max),
             x: x.into_iter().collect(),
             min: min.max(1.6),
             spring: spring.max(0.52),
@@ -436,22 +415,16 @@ impl Bar {
     }
     // An opening repeat stands clear of the time signature.
     pub fn repeat_x(&self) -> f32 {
-        match self.meter_width() {
-            0. => 0.,
-            width => width + 0.35,
-        }
+        let width = self.meter_width();
+        if width > 0. { width + 0.35 } else { 0. }
     }
     pub fn meter_width(&self) -> f32 {
-        self.meters
-            .iter()
-            .map(|(_, m)| m.place(|_, _, _| {}) + 0.91)
-            .fold(0., f32::max)
+        let widths = self.meters.iter().map(|m| m.1.place(|_, _, _| {}) + 0.91);
+        widths.fold(0., f32::max)
     }
     pub fn prefix(&self) -> f32 {
-        self.staves
-            .iter()
-            .map(|s| s.prefix(|_, _, _| {}))
-            .fold(0., f32::max)
+        let widths = self.staves.iter().map(|s| s.prefix(|_, _, _| {}));
+        widths.fold(0., f32::max)
     }
 }
 

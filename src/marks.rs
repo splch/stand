@@ -6,9 +6,21 @@ use super::{
 use roxmltree::Node;
 use std::collections::BTreeMap;
 
-// Strip escaped font tags and expand signs with no Alto glyph.
+#[rustfmt::skip]
+const SPELLED: &[(char, &str)] = &[
+    ('\u{e040}', "|:"), ('\u{e041}', ":|"), ('\u{e094}', "("), ('\u{e095}', ")"),
+    ('\u{e201}', "┌"), ('\u{e203}', "┐"), ('\u{e51c}', "8vb"), ('\u{e52b}', "pp"),
+    ('\u{e52c}', "mp"), ('\u{e52d}', "mf"), ('\u{e66e}', "R.H."), ('\u{e6ae}', "Crotales"),
+    ('\u{e6d0}', "Timpani"), ('\u{e6d1}', "Snare drum"), ('\u{e6d2}', "Snare drum (snares off)"),
+    ('\u{e6db}', "Tambourine"), ('\u{e6f2}', "Claves"), ('\u{e6f8}', "Castanets"),
+    ('\u{e700}', "Triangle"), ('\u{e720}', "Crash cymbals"), ('\u{e871}', "ø"),
+    ('\u{ea5c}', "6+"), ('\u{ea6c}', "+"), ('\u{eb60}', "↑"), ('\u{eb61}', "↗"),
+    ('\u{eb71}', "↗"), ('\u{eb62}', "→"), ('\u{eb64}', "↓"), ('\u{eb73}', "↘"),
+];
+
+// Strip escaped font tags and spell out signs with no Alto glyph.
 fn plain(s: &str) -> String {
-    let mut words = String::with_capacity(s.len());
+    let mut words = String::new();
     let mut chars = s.chars();
     while let Some(c) = chars.next() {
         if c == '<'
@@ -16,42 +28,11 @@ fn plain(s: &str) -> String {
             && matches!(tag.split_whitespace().next(), Some("font" | "/font"))
         {
             chars = tail.chars();
-            continue;
+        } else if let Some((_, spelled)) = SPELLED.iter().find(|s| s.0 == c) {
+            words.push_str(spelled);
+        } else {
+            words.push(c);
         }
-        words.push_str(match c as u32 {
-            0xe040 => "|:",
-            0xe041 => ":|",
-            0xe094 => "(",
-            0xe095 => ")",
-            0xe201 => "┌",
-            0xe203 => "┐",
-            0xe51c => "8vb",
-            0xe52b => "pp",
-            0xe52c => "mp",
-            0xe52d => "mf",
-            0xe66e => "R.H.",
-            0xe6ae => "Crotales",
-            0xe6d0 => "Timpani",
-            0xe6d1 => "Snare drum",
-            0xe6d2 => "Snare drum (snares off)",
-            0xe6db => "Tambourine",
-            0xe6f2 => "Claves",
-            0xe6f8 => "Castanets",
-            0xe700 => "Triangle",
-            0xe720 => "Crash cymbals",
-            0xe871 => "ø",
-            0xea5c => "6+",
-            0xea6c => "+",
-            0xeb60 => "↑",
-            0xeb61 | 0xeb71 => "↗",
-            0xeb62 => "→",
-            0xeb64 => "↓",
-            0xeb73 => "↘",
-            _ => {
-                words.push(c);
-                continue;
-            }
-        });
     }
     words
 }
@@ -66,24 +47,18 @@ fn beat(value: i8) -> u16 {
 
 fn tempo(e: Node) -> String {
     let mut s = String::new();
-    for c in e.children().filter(Node::is_element) {
+    for c in e.children() {
         match c.tag_name().name() {
-            "beat-unit" => {
+            tag @ ("beat-unit" | "per-minute") => {
                 if !s.is_empty() {
                     s.push_str(" = ");
                 }
-                let unit = c.text().unwrap_or("").trim();
-                if let Some(v) = musicxml::value(unit) {
-                    s.push(char::from_u32(beat(v).into()).unwrap());
-                } else {
-                    s.push_str(unit);
+                match musicxml::value(text(c, tag)) {
+                    Some(v) => s.extend(char::from_u32(beat(v).into())),
+                    None => s.push_str(text(c, tag)),
                 }
             }
             "beat-unit-dot" => s.push('𝅭'),
-            "per-minute" => {
-                s.push_str(" = ");
-                s.push_str(c.text().unwrap_or(""));
-            }
             _ => (),
         }
     }
@@ -192,44 +167,34 @@ impl Mark {
     }
 }
 
+// Chord kinds in words and in symbols.
+#[rustfmt::skip]
+const KINDS: &[[&str; 3]] = &[
+    ["major", "", ""], ["minor", "m", "-"], ["augmented", "aug", "+"], ["diminished", "dim", "°"],
+    ["major-seventh", "Maj7", "△7"], ["minor-seventh", "m7", "-7"],
+    ["diminished-seventh", "dim7", "°7"], ["augmented-seventh", "aug7", "+7"],
+    ["half-diminished", "m7♭5", "ø"], ["major-minor", "mMaj7", "-△7"],
+    ["major-sixth", "6", "6"], ["minor-sixth", "m6", "-6"],
+    ["major-ninth", "Maj9", "△9"], ["minor-ninth", "m9", "-9"],
+    ["major-11th", "Maj11", "△11"], ["minor-11th", "m11", "-11"],
+    ["major-13th", "Maj13", "△13"], ["minor-13th", "m13", "-13"],
+    ["dominant", "7", "7"], ["dominant-ninth", "9", "9"], ["dominant-11th", "11", "11"],
+    ["dominant-13th", "13", "13"], ["suspended-fourth", "sus4", "sus4"],
+    ["suspended-second", "sus2", "sus2"], ["power", "5", "5"],
+];
+
 fn harmony(n: Node, numbers: Option<Staff>) -> String {
-    if text(n, "kind") == "none" {
+    let kind = text(n, "kind");
+    if kind == "none" {
         return "N.C.".into();
     }
+    let known = KINDS.iter().find(|k| k[0] == kind);
+    let [_, words, symbols] = known.copied().unwrap_or([kind; 3]);
     let k = children(n, "kind").next().unwrap_or(n);
-    let symbols = k.attribute("use-symbols") == Some("yes");
-    let kind = match text(n, "kind") {
-        "major" => ["", ""],
-        "minor" => ["m", "-"],
-        "augmented" => ["aug", "+"],
-        "diminished" => ["dim", "°"],
-        "major-seventh" => ["Maj7", "△7"],
-        "minor-seventh" => ["m7", "-7"],
-        "diminished-seventh" => ["dim7", "°7"],
-        "augmented-seventh" => ["aug7", "+7"],
-        "half-diminished" => ["m7♭5", "ø"],
-        "major-minor" => ["mMaj7", "-△7"],
-        "minor-sixth" => ["m6", "-6"],
-        "minor-ninth" => ["m9", "-9"],
-        "major-ninth" => ["Maj9", "△9"],
-        "major-11th" => ["Maj11", "△11"],
-        "minor-11th" => ["m11", "-11"],
-        "major-13th" => ["Maj13", "△13"],
-        "minor-13th" => ["m13", "-13"],
-        "dominant" => ["7"; 2],
-        "dominant-ninth" => ["9"; 2],
-        "dominant-11th" => ["11"; 2],
-        "dominant-13th" => ["13"; 2],
-        "suspended-fourth" => ["sus4"; 2],
-        "suspended-second" => ["sus2"; 2],
-        "major-sixth" => ["6"; 2],
-        "power" => ["5"; 2],
-        s => [s; 2],
-    };
-    let kind = if symbols {
-        kind[1]
+    let kind = if k.attribute("use-symbols") == Some("yes") {
+        symbols
     } else {
-        k.attribute("text").unwrap_or(kind[0])
+        k.attribute("text").unwrap_or(words)
     };
     let name = |tag, alter| {
         let step = text(n, tag);
@@ -317,9 +282,9 @@ pub fn read(n: Node, b: &mut Bar, staff: usize, time: u32, frames: &mut Vec<(Str
         if let Some(count @ 2..=12) = parsed::<usize>(n, "frame-strings") {
             let mut frets = vec![-1; count];
             for h in n.descendants().filter(|a| a.has_tag_name("frame-note")) {
-                let k = parsed(h, "string").unwrap_or(0);
-                if (1..=count).contains(&k) {
-                    frets[count - k] = parsed(h, "fret").unwrap_or(-1);
+                let string = parsed::<usize>(h, "string").and_then(|k| count.checked_sub(k));
+                if let Some(fret) = string.and_then(|i| frets.get_mut(i)) {
+                    *fret = parsed(h, "fret").unwrap_or(-1);
                 }
             }
             let frame = (name.clone(), frets);
@@ -327,11 +292,8 @@ pub fn read(n: Node, b: &mut Bar, staff: usize, time: u32, frames: &mut Vec<(Str
                 frames.push(frame);
             }
         }
-        let label = n
-            .children()
-            .filter(|c| c.is_comment())
-            .find_map(|c| c.text()?.strip_prefix("ss-nashville "))
-            .map(str::to_owned);
+        let mut comments = n.children().filter(|c| c.is_comment());
+        let label = comments.find_map(|c| c.text()?.strip_prefix("ss-nashville "));
         let kind = match n.attribute("type") {
             Some("implied") => "implied",
             _ => "harmony",
@@ -340,7 +302,7 @@ pub fn read(n: Node, b: &mut Bar, staff: usize, time: u32, frames: &mut Vec<(Str
         let nashville = label.is_none().then(|| harmony(n, Some(b.staves[staff])));
         b.marks.push(Mark {
             nashville,
-            ..Mark::new(staff, time, kind, label.unwrap_or(name), false)
+            ..mark(kind, label.map_or(name, str::to_owned), false)
         });
         return;
     }
@@ -368,11 +330,9 @@ pub fn read(n: Node, b: &mut Bar, staff: usize, time: u32, frames: &mut Vec<(Str
                 let place = |step| {
                     let mut pedals = children(e, "pedal-tuning");
                     let pedal = pedals.find(|p| text(*p, "pedal-step") == step);
-                    let alter =
-                        pedal.and_then(|p| musicxml::alteration(text(p, "pedal-alter")).ok());
-                    match alter.unwrap_or(0).signum() {
-                        -1 => '^',
-                        0 => '-',
+                    match pedal.map_or("", |p| text(p, "pedal-alter")) {
+                        "" | "0" => '-',
+                        s if s.starts_with('-') => '^',
                         _ => 'v',
                     }
                 };
@@ -534,7 +494,7 @@ impl Page {
         for (x, m) in open.values_mut() {
             *x = left;
             m.line.hook = false;
-            if matches!(m.kind.as_str(), "line" | "trill" | "pedal") {
+            if !matches!(m.kind.as_str(), "wedge" | "octave-shift") {
                 m.text.clear();
             }
         }
@@ -656,13 +616,12 @@ impl Page {
             if end <= x && (wedge || text.is_empty()) {
                 continue;
             }
-            let size = 1.9;
+            let (pedal, size) = (kind == "pedal", 1.9);
             let width = runs(&text, size, |_, _| {});
             let scale = ((right - left) / width).min(1.);
             if !wedge {
                 x = x.min(right - width * scale).max(left);
             }
-            let pedal = kind == "pedal";
             let (a, b) = if pedal { (first, last) } else { (x, end) };
             let y = sky.edge(a, b.max(x + width), below) + if below { 1.2 } else { -1.2 };
             let y = if pedal { *pedal_y.get_or_insert(y) } else { y };

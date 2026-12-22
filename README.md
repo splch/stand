@@ -1,6 +1,6 @@
 # Stand
 
-Stand turns partwise MusicXML into SVG sheet music. Render a score from the command line, or use the Rust library to highlight bars as the score reflows.
+Stand turns partwise MusicXML into SVG sheet music, from the command line or as a Rust library that reports where each bar lands.
 
 ![Sheet music rendered by Stand](https://github.com/user-attachments/assets/39aa24f8-d7cd-4c5f-9dc8-258ff435bbdc)
 
@@ -13,25 +13,19 @@ mkdir -p output
 cargo run --locked -- tests/alto.musicxml output
 ```
 
-Open `output/page-1.svg` in a browser. Stand embeds music glyphs from its [Stand Alto](alto.py) typeface as SVG paths. Lyrics, labels, and fret numbers use the viewer’s fonts.
+Open `output/page-1.svg` in a browser. Music glyphs from [Stand Alto](alto.py) are embedded as paths. Lyrics, labels, and fret numbers use the viewer’s fonts.
 
-To install the CLI, run `cargo install --locked stand-engraver`. Then run `stand-engraver [options] score.musicxml [output-directory]`. The directory must exist and defaults to the current one. Stand overwrites `page-1.svg`, `page-2.svg`, and so on.
+To install the CLI, run `cargo install --locked stand-engraver`, then `stand-engraver [options] score.musicxml [output-directory]`. The directory must exist and defaults to the current one. Stand overwrites `page-1.svg`, `page-2.svg`, and so on.
 
-`--excerpt` reads standard input and writes one continuous image without the title block.
+`--excerpt` reads standard input and writes one image without the title block. It takes a width in **staff spaces**, the distance between adjacent staff lines, and the most bars to print per line.
 
 ```sh
 cargo run --locked -- --excerpt 64 1 < tests/alto.musicxml > output/excerpt.svg
 ```
 
-It takes a width in **staff spaces**, the distance between adjacent staff lines, and the most bars to print per line. To keep only the opening bars, call `Score::truncate` in Rust.
-
 ## Choose a notation
 
-Put options before the filename or `--excerpt`.
-
-```sh
-cargo run --locked -- --shape-seven --large-print tests/alto.musicxml output
-```
+Put options before the filename or `--excerpt`, as in `--shape-seven --large-print score.musicxml`.
 
 | View | Output |
 | --- | --- |
@@ -50,7 +44,7 @@ Add fingerings with one of these guides, which follow written pitch and skip unk
 
 ## Use the Rust library
 
-Run `cargo add stand-engraver`. Parse the score once, then call `layout` whenever the available space changes.
+Run `cargo add stand-engraver`. Parse the score once, then call `layout` whenever the space changes.
 
 ```rust
 use stand_engraver::Score;
@@ -71,9 +65,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-For files that may be compressed, `decode` turns the bytes into XML.
-
-`layout_with` and `excerpt_with` take `&LayoutOptions` to switch views without reparsing. `LayoutOptions::jianpu_voice` counts from zero.
+`decode` turns the bytes of a plain or compressed file into XML. `layout_with` and `excerpt_with` take `&LayoutOptions` to switch views without reparsing. `LayoutOptions::jianpu_voice` counts from zero.
 
 ### Match the page to the source
 
@@ -99,17 +91,15 @@ Stand reads UTF-8 `score-partwise` files, plain or compressed (`.mxl`). Every pa
 
 Spacing and text sizes were tuned on 240 scores and checked on 950 others, to fit as much legible music on a page as possible. Legibility is modeled from published reading limits, not tested on readers.
 
-Stand places a rest automatically if its display position is invalid. It rejects unsupported clefs and scores over three million XML nodes.
+Stand rejects unsupported clefs and scores over three million XML nodes.
 
 ### Recovery
 
-By default, Stand repairs common XML errors, accepts octaves −1 and 10, infers two staves from numbered clefs and notes, takes a missing duration from the note value, moves notes on missing staves to the part’s last staff, and prints a rest for any note it can’t read. **Check stderr or `Score::warnings` for repairs.** A misplaced end tag can change the music.
-
-To disable repairs, pass `--strict` or call `Score::parse_strict`. Neither mode validates the MusicXML schema. `stand_engraver::repair_xml` repairs any XML.
+By default, Stand repairs common XML errors, accepts octaves −1 and 10, infers two staves from numbered clefs and notes, takes a missing duration from the note value, moves notes on missing staves to the part’s last staff, and prints a rest for any note it can’t read. **Check stderr or `Score::warnings` for repairs**, since a misplaced end tag can change the music. To disable repairs, pass `--strict` or call `Score::parse_strict`. Neither mode validates the MusicXML schema. `repair_xml` repairs any XML.
 
 ## Development
 
-Run the same checks as [CI](.github/workflows/ci.yml).
+Run the same checks as CI:
 
 ```sh
 cargo fmt --check
@@ -120,7 +110,7 @@ uv run font.py --check
 
 `cargo run --locked --example proof -- tests/alto.musicxml` saves the first page as `tests/alto.png`.
 
-The corpus test checks local `.xml` and `.musicxml` files for page bounds, text overlaps, and two-bar previews. List any files it should reject in `STAND_EXPECT_REJECTS`, without extensions and separated by spaces.
+The corpus test checks local `.xml` and `.musicxml` files for page bounds, text overlaps, and two-bar previews. `STAND_EXPECT_REJECTS` lists files it should reject, without extensions and separated by spaces.
 
 ```sh
 STAND_CORPUS=/path/to/scores cargo test --locked --test corpus -- --ignored --nocapture

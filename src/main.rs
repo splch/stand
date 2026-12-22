@@ -36,14 +36,11 @@ fn main() -> Result<(), String> {
         }
         args.next();
     }
-    let source = PathBuf::from(
-        args.next()
-            .ok_or("usage: stand-engraver [options] score.musicxml [output-directory]")?,
-    );
+    let usage = "usage: stand-engraver [options] score.musicxml [output-directory]
+       stand-engraver [options] --excerpt width bars-per-line < score.musicxml";
+    let source = args.next().ok_or(usage)?;
     let mut excerpt = None;
-    let bytes = if source.as_os_str() == "--excerpt" {
-        let usage =
-            "usage: stand-engraver [options] --excerpt width bars-per-line < score.musicxml";
+    let bytes = if source == "--excerpt" {
         let mut number = || args.next().and_then(|v| v.into_string().ok()).ok_or(usage);
         let width = number()?.parse().map_err(|_| usage)?;
         excerpt = Some((width, number()?.parse().map_err(|_| usage)?));
@@ -53,12 +50,11 @@ fn main() -> Result<(), String> {
     }
     .map_err(|e| e.to_string())?;
     let xml = stand_engraver::decode(bytes)?;
-    let parse = if strict {
-        Score::parse_strict
+    let score = if strict {
+        Score::parse_strict(&xml)
     } else {
-        Score::parse
-    };
-    let score = parse(&xml)?;
+        Score::parse(&xml)
+    }?;
     for warning in &score.warnings {
         eprintln!("warning: {warning}");
     }

@@ -50,6 +50,7 @@ struct Group {
 #[derive(Clone, Copy, Default, PartialEq)]
 struct Staff {
     clef: u16,
+    pitch: i16, // on the clef's line, in diatonic steps from C0
     hide_clef: bool,
     hide_key: bool,
     lines: u8,

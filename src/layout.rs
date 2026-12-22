@@ -8,21 +8,7 @@ use std::collections::{BTreeMap, BTreeSet};
 impl Staff {
     // Diatonic steps from C0 to the top line. Notes and key signatures share this origin.
     pub(super) fn top_pitch(self) -> i16 {
-        let clef_pitch = match self.clef {
-            0xe051 => 18,
-            0xe052 => 25,
-            0xe053 => 39,
-            0xe054 => 46,
-            0xe05c => 28,
-            0xe05d => 21,
-            0xe062 => 24,
-            0xe063 => 10,
-            0xe064 => 17,
-            0xe065 => 31,
-            0xe066 => 38,
-            _ => 32,
-        };
-        clef_pitch + 2 * (i16::from(self.lines) - i16::from(self.line))
+        self.pitch + 2 * (i16::from(self.lines) - i16::from(self.line))
     }
 
     pub fn clef_y(self) -> f32 {
@@ -48,16 +34,10 @@ impl Staff {
             draw(0.35, self.height() / 2., self.clef);
             return 1.35 + font::glyph(self.clef).0;
         }
-        let cy = self.clef_y();
-        let clef = match (self.mode, self.clef) {
-            (NotationMode::Chant, 0xe05c) => 0xe906,
-            (NotationMode::Chant, 0xe062) => 0xe902,
-            _ => self.clef,
-        };
         let mut x = 0.68;
         if !self.hide_clef {
-            draw(x, cy, clef);
-            x += font::glyph(clef).0 + 0.59;
+            draw(x, self.clef_y(), self.clef);
+            x += font::glyph(self.clef).0 + 0.59;
         }
         if self.hide_key {
             return x;
@@ -210,9 +190,8 @@ impl Page {
             })
             .collect();
         let steep = needs.iter().map(|(arch, need)| need / arch);
-        let rise = steep
-            .fold(rise.abs(), f32::max)
-            .min((width / 4.).max(rise.abs()));
+        let steep = steep.fold(rise.abs(), f32::max);
+        let rise = steep.min((width / 4.).max(rise.abs()));
         let shift = needs.iter().map(|(arch, need)| need - arch * rise);
         let shift = dir * shift.fold(0., f32::max).min(3.);
         let (y, to, rise) = (y + shift, to + shift, dir * rise);
@@ -342,12 +321,9 @@ impl Page {
             }
             let left = x + (w - frets.len() as f32 + 1.) / 2.;
             self.label(x + w / 2., y + 2.1, name, 1.5);
-            let first = frets.iter().copied().filter(|&f| f > 0).min().unwrap_or(1);
-            let start = if frets.iter().any(|&f| f > 5) {
-                first
-            } else {
-                1
-            };
+            let first = frets.iter().copied().filter(|&f| f > 0).min();
+            let high = frets.iter().any(|&f| f > 5);
+            let start = if high { first.unwrap_or(1) } else { 1 };
             if start > 1 {
                 self.label(left - 1., y + 5., &start.to_string(), 1.);
             }
@@ -601,7 +577,7 @@ impl Score {
         let mut p = blank();
         let mut pages = vec![];
         let mut y = if fixed.is_none() { p.header(self) } else { 0.6 };
-        let mut carry: Vec<_> = self.names.iter().map(|_| Carry::default()).collect();
+        let mut carry = Vec::from_iter(self.names.iter().map(|_| Carry::default()));
         let mut between = BTreeMap::new();
         let measure = |tight| -> Vec<_> {
             let bars = self.bars[..1].iter().chain(&self.bars).zip(&self.bars);
@@ -650,16 +626,15 @@ impl Score {
             let x0 = left + first.prefix();
             let mut x = x0;
             let size = |line: &[spacing::Spacing]| {
-                let min: f32 = line.iter().map(|s| s.min + s.key).sum();
-                min - line[0].key
+                line.iter().map(|s| s.min + s.key).sum::<f32>() - line[0].key
             };
+            let room = width - 3. - x;
             let mut spacing = &loose[start..end];
-            if size(spacing) > width - 3. - x {
+            if size(spacing) > room {
                 spacing = &tight[start..end];
             }
-            let min = size(spacing);
             let spring: f32 = spacing.iter().map(|s| s.spring).sum();
-            let mut tension = ((width - 3. - x - min) / spring).max(0.);
+            let mut tension = ((room - size(spacing)) / spring).max(0.);
             if fixed.is_none()
                 && self.figure_height == 0.
                 && end == self.bars.len()
@@ -754,12 +729,12 @@ impl Score {
             p.height = p.height.max(y + depth + 1.);
             p.systems.push((y, y + depth));
             p.append(row, y - top, 1.);
-            y += depth
-                + match (fixed, ensemble) {
-                    (Some(_), _) => 2.,
-                    (_, true) => 6.94,
-                    _ => 1.9,
-                };
+            let gap = match (fixed, ensemble) {
+                (Some(_), _) => 2.,
+                (_, true) => 6.94,
+                _ => 1.9,
+            };
+            y += depth + gap;
             start = end;
         }
         pages.push(p);
@@ -790,10 +765,9 @@ impl Meter {
             for (digits, y) in [(beats, -1.), (unit, 1.)] {
                 let mut left = x + (width - advance * digits.len() as f32) / 2.;
                 for digit in digits.bytes() {
-                    let code = if digit == b'+' {
-                        0xe08c
-                    } else {
-                        0xe080 + u16::from(digit - b'0')
+                    let code = match digit {
+                        b'+' => 0xe08c,
+                        _ => 0xe080 + u16::from(digit - b'0'),
                     };
                     draw(left, y, code);
                     left += advance;
@@ -1171,12 +1145,8 @@ fn beams<'a>(
 ) -> impl Iterator<Item = (f32, f32)> {
     let n = group[i].1;
     let next = group.get(i + 1).copied();
-    let levels = if group.len() > 1 {
-        (n.value - 2).max(0) as usize
-    } else {
-        0
-    };
-    (0..levels).filter_map(move |level| {
+    let levels = if group.len() > 1 { n.value - 2 } else { 0 };
+    (0..levels.max(0) as usize).filter_map(move |level| {
         let implicit = |a: &Note| a.value > level as i8 + 2 && a.beams[level] == Beam::None;
         let dx = match (n.beams[level], next) {
             (Beam::Forward, _) => n.scale(),
@@ -1258,14 +1228,10 @@ impl Page {
             let half = font::glyph(symbol).0 * scale / 2.;
             let ledger = half + spacing::LEDGER_EXTENSION * scale;
             let edge = h.y.clamp(0., height);
+            let way = (h.y - edge).signum();
             for l in 1..=(h.y - edge).abs() as i32 {
-                self.line(
-                    cx - ledger,
-                    edge + (h.y - edge).signum() * l as f32,
-                    2. * ledger,
-                    0.,
-                    font::LEGERLINE,
-                );
+                let y = edge + way * l as f32;
+                self.line(cx - ledger, y, 2. * ledger, 0., font::LEGERLINE);
             }
             if let Some(g) = h.accidental {
                 let x = x + h.accidental_x;
@@ -1312,8 +1278,9 @@ impl Page {
                 }
             }
         }
-        let top = n.heads.iter().map(|h| h.y).reduce(f32::min).unwrap_or(2.);
-        let bottom = n.heads.iter().map(|h| h.y).reduce(f32::max).unwrap_or(2.);
+        let heads = || n.heads.iter().map(|h| h.y);
+        let top = heads().reduce(f32::min).unwrap_or(2.);
+        let bottom = heads().reduce(f32::max).unwrap_or(2.);
         if let Some(arrow) = n.arpeggio {
             let at = x - n.left_extent() - spacing::ARPEGGIO;
             if arrow == Arpeggio::Bracket {
@@ -1342,12 +1309,9 @@ impl Page {
         }
         if n.has_stem() && !cross && !m.bar.styles[n.staff].1 {
             let sx = x + stem_x(up) * scale;
-            let sy = n
-                .heads
-                .iter()
-                .map(|h| h.y + font::stem_y(h.shape(code), up) * scale)
-                .reduce(if up { f32::max } else { f32::min })
-                .unwrap();
+            let join = |h: &Head| h.y + font::stem_y(h.shape(code), up) * scale;
+            let nearest = if up { f32::max } else { f32::min };
+            let sy = n.heads.iter().map(join).reduce(nearest).unwrap();
             let pitch = |a: &Note| a.heads.first().map_or(2., |h| h.y);
             let a = group[0];
             let z = group[group.len() - 1];
@@ -1356,12 +1320,9 @@ impl Page {
             let rise = ((pitch(z.1) - pitch(a.1)) * 0.4).clamp(-0.9, 0.9);
             let slope = (rise / span.max(1.)).clamp(-0.22, 0.22);
             let depth = group.iter().map(|a| a.1.value).max().unwrap();
-            let extra = if group.len() > 1 {
-                (depth - 4).max(0) as f32 * 0.75
-            } else {
-                0.
-            };
-            let length = (3.5 + extra) * scale;
+            let grouped = group.len() > 1;
+            let levels = if grouped { (depth - 4).max(0) } else { 0 };
+            let length = (3.5 + levels as f32 * 0.75) * scale;
             let edge = if up { high } else { low };
             let tip = edge + dir * length + slope * (x - start - span / 2.);
             stem_tip = Some(tip);
@@ -1372,7 +1333,7 @@ impl Page {
                 self.line(sx - 0.6, y + 0.2, 1.2, -0.4, 0.32);
             }
             over = over.min(tip - 0.97);
-            if group.len() == 1 && n.value >= 3 {
+            if !grouped && n.value >= 3 {
                 let flag = n.flag(up);
                 self.glyph(sx - font::STEM * scale / 2., tip, flag, scale, "");
                 over = over.min(tip + font::glyph(flag).2[1] * scale - 0.35);
