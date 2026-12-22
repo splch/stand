@@ -131,6 +131,11 @@ enum Beam {
     Backward,
 }
 
+// A tall brace stretches but grows no wider.
+fn across(code: u16, scale: f32) -> f32 {
+    if code == 0xe000 { scale.min(4.) } else { scale }
+}
+
 // A curve's ID, and whether it joins two staves.
 type Link = (u32, bool);
 
@@ -188,7 +193,7 @@ struct Note {
     tremolo: u8,
     tremolo_start: Option<bool>, // one end of a two-note tremolo
     arpeggio: Option<Arpeggio>,
-    marks: Vec<u16>,
+    marks: Vec<(u16, Option<f32>)>, // each sign, and the side the file asks for
     tuplet: Option<Tuplet>,
     lyrics: Vec<Lyric>,
     rest_y: Option<f32>,

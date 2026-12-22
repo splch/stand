@@ -89,7 +89,7 @@ Stand reads UTF-8 `score-partwise` files, plain or compressed (`.mxl`). Every pa
 | TAB | Each note needs a string number, counted from 1 on the top line. A missing fret prints as `?`. Arrows show bends, and lines show whammy-bar dips. The title block names capos and any tuning but standard guitar’s. |
 | Symbols in text | Stand uses Alto outlines or text such as percussion names. Other private-use characters depend on the viewer’s fonts. |
 
-Spacing and text sizes were tuned on 240 scores and checked on 950 others, to fit as much legible music on a page as possible. Legibility is modeled from published reading limits, not tested on readers.
+Spacing, text sizes and Alto’s outlines were [tuned](https://github.com/splch/stand/blob/main/reports/engraving-tuning.md) to fit as much legible music on a page as possible, and checked on 3,250 other scores. Legibility is modeled from published reading limits, not tested on readers.
 
 Stand rejects unsupported clefs and scores over three million XML nodes.
 

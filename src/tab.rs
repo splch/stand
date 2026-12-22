@@ -24,12 +24,12 @@ impl Page {
             let mut start = left;
             for [a, _, b, _] in gaps {
                 if a > start {
-                    self.line(start, y, a - start, 0., 0.1);
+                    self.line(start, y, a - start, 0., font::STAFFLINE);
                 }
                 start = start.max(b);
             }
             if start < right {
-                self.line(start, y, right - start, 0., 0.1);
+                self.line(start, y, right - start, 0., font::STAFFLINE);
             }
         }
     }
@@ -68,22 +68,28 @@ impl Page {
                 self.put(x, h.y, Shape::Fret { text, id });
             }
         }
-        for (k, &g) in n.marks.iter().enumerate() {
-            self.glyph(x - font::glyph(g).0 / 2., -1.2 - k as f32 * 1.2, g, 1., "");
+        for (k, &(g, _)) in n.marks.iter().enumerate() {
+            self.glyph(
+                x - font::glyph(g).0 / 2.,
+                -1.26 - k as f32 * 1.07,
+                g,
+                1.,
+                "",
+            );
         }
         if s.paired {
             return;
         }
-        let base = s.height() + 1.2;
+        let base = s.height() + 1.24;
         let mut dot = x + 1.3;
         if n.heads.is_empty() {
-            let left = x - font::glyph(n.rest()).0 * 0.85 / 2.;
-            self.glyph(left, base + 1., n.rest(), 0.85, &n.id);
+            let left = x - font::glyph(n.rest()).0 * 0.98 / 2.;
+            self.glyph(left, base + 1., n.rest(), 0.98, &n.id);
         } else if n.has_stem() {
-            self.line(x, base, 0., if n.value == 1 { 1.2 } else { 2.4 }, 0.13);
+            self.line(x, base, 0., if n.value == 1 { 1.2 } else { 2.83 }, 0.13);
             if n.value >= 3 && !beamed {
                 let flag = n.flag(false);
-                self.glyph(x - font::STEM / 2., base + 2.4, flag, 0.7, "");
+                self.glyph(x - font::STEM / 2., base + 2.83, flag, 0.7, "");
                 dot += font::glyph(flag).0 * 0.7;
             }
         }

@@ -166,22 +166,22 @@ fn rest_position(n: Node) -> Option<f32> {
     Some(f32::from(-7 * i16::from(octave) - step) / 2.)
 }
 
-// Articulations, ornaments and techniques, in stacking order.
+// Articulations, ornaments and techniques, outward from the note.
 #[rustfmt::skip]
 const SIGNS: &[(&str, u16)] = &[
-    ("down-bow", 0xe610), ("up-bow", 0xe612), ("tenuto", 0xe4a4), ("strong-accent", 0xe4ac),
-    ("trill-mark", 0xe566), ("turn", 0xe567), ("fermata", 0xe4c0), ("mordent", 0xe56d),
-    ("inverted-mordent", 0xe56c), ("accent", 0xe4a0), ("staccato", 0xe4a2),
-    ("detached-legato", 0xe4a2), ("detached-legato", 0xe4a4), ("staccatissimo", 0xe4a6),
-    ("inverted-turn", 0xe568), ("breath-mark", 0xe4ce), ("caesura", 0xe4d1), ("spiccato", 0xe4a6),
-    ("soft-accent", 0xed40), ("harmonic", 0xe614), ("open-string", 0xe614), ("open", 0xe614),
-    ("stopped", 0xe5e5), ("snap-pizzicato", 0xe631), ("thumb-position", 0xe624),
+    ("staccato", 0xe4a2), ("detached-legato", 0xe4a2), ("staccatissimo", 0xe4a6),
+    ("spiccato", 0xe4a6), ("tenuto", 0xe4a4), ("detached-legato", 0xe4a4), ("stress", 0xe4b6),
+    ("unstress", 0xe4b7), ("accent", 0xe4a0), ("soft-accent", 0xed40), ("strong-accent", 0xe4ac),
+    ("down-bow", 0xe610), ("up-bow", 0xe612), ("trill-mark", 0xe566), ("turn", 0xe567),
+    ("mordent", 0xe56d), ("inverted-mordent", 0xe56c), ("inverted-turn", 0xe568),
+    ("breath-mark", 0xe4ce), ("caesura", 0xe4d1), ("harmonic", 0xe614), ("open-string", 0xe614),
+    ("open", 0xe614), ("stopped", 0xe5e5), ("snap-pizzicato", 0xe631), ("thumb-position", 0xe624),
     ("double-tongue", 0xe5f0), ("triple-tongue", 0xe5f2), ("vertical-turn", 0xe56a),
     ("inverted-vertical-turn", 0xe56b), ("shake", 0xe56e), ("haydn", 0xe56f),
-    ("schleifer", 0xe587), ("stress", 0xe4b6), ("unstress", 0xe4b7), ("half-muted", 0xe5e6),
-    ("fingernails", 0xe636), ("golpe", 0xe842), ("heel", 0xe661), ("toe", 0xe664),
-    ("scoop", 0xe5d0), ("doit", 0xe5d5), ("falloff", 0xe5d7), ("plop", 0xe5e0), ("flip", 0xe5e1),
-    ("smear", 0xe5e2), ("brass-bend", 0xe5e3),
+    ("schleifer", 0xe587), ("half-muted", 0xe5e6), ("fingernails", 0xe636), ("golpe", 0xe842),
+    ("heel", 0xe661), ("toe", 0xe664), ("fermata", 0xe4c0), ("scoop", 0xe5d0), ("doit", 0xe5d5),
+    ("falloff", 0xe5d7), ("plop", 0xe5e0), ("flip", 0xe5e1), ("smear", 0xe5e2),
+    ("brass-bend", 0xe5e3),
 ];
 
 #[derive(Clone, Copy)]
@@ -247,8 +247,8 @@ impl Note {
                 "harmonic" if has(e, "touching-pitch") => continue,
                 _ => (),
             }
-            if !self.marks.contains(&code) {
-                self.marks.push(code);
+            if !self.marks.iter().any(|m| m.0 == code) {
+                self.marks.push((code, side(e)));
             }
         }
         for e in n.descendants().filter(Node::is_element) {
@@ -270,11 +270,11 @@ impl Note {
                 }
                 "non-arpeggiate" => self.arpeggio = Some(Arpeggio::Bracket),
                 "accidental-mark" => {
-                    let ornament = |m: &u16| matches!(m, 0xe566..=0xe56d);
+                    let ornament = |m: &(u16, _)| matches!(m.0, 0xe566..=0xe56d);
                     if let Some(code) = named_accidental(text(e, "accidental-mark"))
                         && let Some(i) = self.marks.iter().rposition(ornament)
                     {
-                        self.marks.insert(i + 1, code);
+                        self.marks.insert(i + 1, (code, None));
                     }
                 }
                 _ => (),
@@ -810,7 +810,7 @@ impl<'a, 'input> Part<'a, 'input> {
         trills(n, note, &mut b.marks, after);
         if staff.strings > 0 {
             // The fret label already marks a harmonic.
-            note.marks.retain(|&m| m != 0xe614);
+            note.marks.retain(|m| m.0 != 0xe614);
         }
         let at = (self.bar, onset, !note.grace);
         let end = |curve, start, id| End {
@@ -974,10 +974,11 @@ fn trills(n: Node, note: &mut Note, marks: &mut Vec<Mark>, after: u32) {
     while let Some(e) = waves.next() {
         let (start, last) = (e.attribute("type") == Some("start"), waves.peek().is_none());
         let mut label = String::new();
-        if start && let Some(i) = note.marks.iter().position(|&m| m == 0xe566) {
+        if start && let Some(i) = note.marks.iter().position(|m| m.0 == 0xe566) {
             let signs = note.marks[i + 1..].iter();
-            let end = i + signs.take_while(|m| (0xe260..=0xe461).contains(*m)).count();
-            let codes = note.marks.drain(i..=end).map(u32::from);
+            let accidental = |m: &&(u16, _)| (0xe260..=0xe461).contains(&m.0);
+            let end = i + signs.take_while(accidental).count();
+            let codes = note.marks.drain(i..=end).map(|m| m.0.into());
             label = codes.filter_map(char::from_u32).collect();
         } else if e.attribute("type") == Some("stop") {
             label = "stop".into();
@@ -1073,7 +1074,10 @@ impl Score {
                 (&mut score.short, "part-abbreviation"),
             ] {
                 labels.resize(offset + count, String::new());
-                labels[offset] = name.map_or("", |n| text(n, tag)).into();
+                // Some programs spell out the sign in a name such as B♭ Clarinet.
+                let label = name.map_or("", |n| text(n, tag));
+                let label = label.replace("accidentalFlat", "♭");
+                labels[offset] = label.replace("accidentalSharp", "♯");
             }
             parts.insert(id, offset..=offset + count - 1);
             let paired = offset > 0 && id.is_some_and(|id| id.ends_with("-tab"));
