@@ -127,7 +127,7 @@ fn runs(s: &str, size: f32, mut draw: impl FnMut(f32, Run)) -> f32 {
             (Some(style), _) => (Run::Style(style), 0.),
             (_, Some(code)) => {
                 let dynamic = (0xe520..=0xe526).contains(&code);
-                let (scale, gap) = if dynamic { (0.5, 0.) } else { (0.39, 0.25) };
+                let (scale, gap) = if dynamic { (0.5, 0.) } else { (0.47, 0.59) };
                 let scale = size * scale;
                 (Run::Sign(code, scale), (font::glyph(code).0 + gap) * scale)
             }
@@ -421,8 +421,7 @@ impl Sky {
         }
     }
     pub fn include(&mut self, items: &[Item]) {
-        for item in items {
-            let [l, t, r, b] = item.bounds();
+        for [l, t, r, b] in items.iter().flat_map(Item::pieces) {
             for x in (2. * l).floor() as i32..=(2. * r).ceil() as i32 {
                 let v = self.0.entry(x).or_insert((0., 4.));
                 v.0 = v.0.min(t);
@@ -441,7 +440,7 @@ impl Sky {
     pub fn gap(&self, next: &Sky) -> f32 {
         next.0
             .iter()
-            .map(|(x, v)| self.0.get(x).map_or(4., |w| w.1) - v.0 + 2.)
+            .map(|(x, v)| self.0.get(x).map_or(4., |w| w.1) - v.0 + 2.42)
             .fold(5.8, f32::max)
     }
 }
@@ -452,7 +451,7 @@ impl Page {
     pub(super) fn caption(&mut self, x: f32, y: f32, text: &str, size: f32, role: &'static str) {
         let size = match role {
             "label" | "" => size,
-            _ => self.pick(size, size.max(1.85)),
+            _ => self.pick(size, size.max(1.79)),
         };
         if text.contains(|c| symbol(c).is_some() || style(c).is_some()) {
             let w = runs(text, size, |_, _| {});
@@ -500,38 +499,46 @@ impl Page {
         }
         // Set chord names on one baseline before stacking tempo and rehearsal marks.
         marks.sort_by_key(|(_, m)| !matches!(m.kind.as_str(), "harmony" | "implied" | "effect"));
-        let harmony_y = sky.edge(left, right, false) - 0.89;
+        let harmony_y = sky.edge(left, right, false) - 0.84;
         let mut spans = vec![];
         for (cx, m) in marks {
             let s = &m.text;
             let start = self.items.len();
             let w = match m.kind.as_str() {
-                "dynamics" => runs(s, 1.62, |_, _| {}),
-                _ => m.width(self.pick(1.75, 1.85)).max(2.),
+                "dynamics" => runs(s, 1.67, |_, _| {}),
+                _ => m.width(self.pick(1.75, 1.79)).max(2.),
             };
             // Words begin at their beat. Other marks are centered on it.
             let words = matches!(m.kind.as_str(), "words" | "metronome");
-            let cx = if words { cx + w / 2. - 0.6 } else { cx };
+            let cx = if words { cx + w / 2. - 0.63 } else { cx };
             let x = cx.min(right - w / 2.).max(left + w / 2.);
             let below = match m.kind.as_str() {
                 "dynamics" if self.large_print => true,
                 "fingering" if self.large_print => false,
                 _ => m.below,
             };
-            let y = sky.edge(x - w / 2., x + w / 2., below) + if below { 1.81 } else { -0.9 };
+            let size: f32 = match m.kind.as_str() {
+                "fingering" => 1.9,
+                "effect" => 1.64,
+                "words" | "metronome" | "rehearsal" => self.pick(1.88, 1.79),
+                _ => 0.,
+            };
+            // Tall letters under the staff hang by their own height.
+            let drop = (size + 0.02).max(1.76);
+            let y = sky.edge(x - w / 2., x + w / 2., below) + if below { drop } else { -0.93 };
             match m.kind.as_str() {
                 "figures" => {
                     for (i, line) in s.lines().enumerate() {
-                        let y = y + i as f32 * self.pick(2., 2.9);
-                        self.caption(cx, y, line, 1.5, "figures");
+                        let y = y + i as f32 * self.pick(2.2, 2.9);
+                        self.caption(cx, y, line, 1.7, "figures");
                     }
                 }
                 "wind" => self.caption(cx, y, s, 1.4, "wind"),
                 "name" => self.caption(cx, y, s, 1.4, "name"),
-                "harmony" => self.caption(x, harmony_y, s, 1.98, "harm"),
-                "implied" => self.caption(x, harmony_y, s, 1.98, "harm implied"),
-                "effect" => self.caption(x, y, s, 1.48, "technique"),
-                "fingering" => self.caption(x, y, s, 1.27, "fing"),
+                "harmony" => self.caption(x, harmony_y, s, 2.15, "harm"),
+                "implied" => self.caption(x, harmony_y, s, 2.15, "harm implied"),
+                "effect" => self.caption(x, y, s, size, "technique"),
+                "fingering" => self.caption(x, y, s, size, "fing"),
                 "wedge" | "pedal" | "octave-shift" | "line" | "trill" => {
                     let key = (m.kind.clone(), m.line.number);
                     let mut next = m.clone();
@@ -547,8 +554,8 @@ impl Page {
                         open.insert(key, (cx, next));
                     }
                 }
-                "segno" => self.glyph(x - 1., y - 0.8, 0xe047, 0.8, ""),
-                "coda" => self.glyph(x - 1., y - 0.8, 0xe048, 0.8, ""),
+                "segno" => self.glyph(x - 1., y - 0.72, 0xe047, 1.17, ""),
+                "coda" => self.glyph(x - 1., y - 0.72, 0xe048, 1.17, ""),
                 "harp-pedals" => {
                     self.line(x - 3., y - 1., 6., 0., 0.13);
                     self.line(x - 0.4, y - 2., 0., 2., 0.13);
@@ -563,13 +570,12 @@ impl Page {
                     }
                 }
                 "words" | "metronome" | "rehearsal" => {
-                    let size = self.pick(1.5, 1.85);
                     let room = (right - left).max(1.);
                     let lines = spacing::wrap(s, size, room);
-                    let step = size * 1.6;
+                    let step = size * 1.29;
                     let boxed = m.kind == "rehearsal";
                     let rise = lines.len().saturating_sub(1) as f32 * step;
-                    let mut y = if boxed { y - 0.5 } else { y };
+                    let mut y = if boxed { y - 0.48 } else { y };
                     y += if below { size } else { -rise };
                     let mut role = "";
                     for line in lines {
@@ -595,7 +601,7 @@ impl Page {
                     }
                 }
                 "dynamics" => {
-                    self.inline(x - w / 2., y, s, 1.62, "");
+                    self.inline(x - w / 2., y, s, 1.67, "");
                 }
                 // A delayed ornament stands between two notes.
                 _ => self.label(x, y, s, 2.5),
@@ -616,14 +622,16 @@ impl Page {
             if end <= x && (wedge || text.is_empty()) {
                 continue;
             }
-            let (pedal, size) = (kind == "pedal", 1.9);
+            let (pedal, size) = (kind == "pedal", 1.69);
             let width = runs(&text, size, |_, _| {});
             let scale = ((right - left) / width).min(1.);
             if !wedge {
                 x = x.min(right - width * scale).max(left);
             }
             let (a, b) = if pedal { (first, last) } else { (x, end) };
-            let y = sky.edge(a, b.max(x + width), below) + if below { 1.2 } else { -1.2 };
+            // Words hang below their line.
+            let drop = if text.is_empty() { 1.1 } else { 1.21 };
+            let y = sky.edge(a, b.max(x + width), below) + if below { drop } else { -1.1 };
             let y = if pedal { *pedal_y.get_or_insert(y) } else { y };
             let start = self.items.len();
             if wedge {
@@ -634,14 +642,14 @@ impl Page {
                     self.glyph(at, y + 0.3, 0xe614, 0.6 / font::glyph(0xe614).0, "");
                     if grows { x += 0.6 } else { end = at }
                 }
-                for h in [-0.55, 0.55] {
+                for h in [-0.5, 0.5] {
                     let a = if grows { 0. } else { h };
                     self.line(x, y + a, end - x, h - 2. * a, 0.13);
                 }
             } else {
                 self.inline(x, y + 0.5, &text, size * scale, "");
                 let a = x + if width > 0. { width * scale + 0.5 } else { 0. };
-                let tick = if below { -0.7 } else { 0.7 };
+                let tick = if below { -0.75 } else { 0.75 };
                 if line.hook && width == 0. {
                     self.line(a, y, 0., tick, 0.12);
                 }

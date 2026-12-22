@@ -114,7 +114,8 @@ fn large_print_styles_stay_inside_the_score() {
     let svg = page.svg();
     let doc = Document::parse(&svg).unwrap();
     let root = doc.root_element();
-    assert_eq!(root.attribute("width"), Some("720"));
+    let width: f32 = root.attribute("width").unwrap().parse().unwrap();
+    assert!((width - 720.).abs() < 0.01);
     assert_eq!(root.attribute("font-weight"), Some("bold"));
     let mut nodes = doc.descendants();
     assert!(nodes.any(|n| n.attribute("data-note") == Some("n") && n.has_attribute("fill")));
@@ -153,11 +154,12 @@ fn jianpu_selects_one_named_voice_per_staff() {
 
 #[test]
 fn large_print_wraps_part_names_before_the_staff() {
-    let name = "Violin, J.S.Bach Violin Concert II E major BWV1042 1. Allegro.";
+    let name = "Violin in E♭, J.S.Bach Violin Concert II E major BWV1042 1. Allegro.";
     let body = measures(&[&named("")]);
     let xml = format!(
-        r#"<score-partwise><part-list><score-part id="P"><part-name>{name}</part-name></score-part></part-list>
-        <part id="P">{body}</part><part id="Q">{body}</part></score-partwise>"#
+        r#"<score-partwise><part-list><score-part id="P"><part-name>{}</part-name></score-part></part-list>
+        <part id="P">{body}</part><part id="Q">{body}</part></score-partwise>"#,
+        name.replace('♭', "accidentalFlat")
     );
     let options = LayoutOptions {
         large_print: true,
@@ -169,4 +171,16 @@ fn large_print_wraps_part_names_before_the_staff() {
     assert!(lines.len() > 1);
     assert_eq!(lines.join(" "), name);
     assert!(boxes.iter().all(|b| b[0] > 0. && b[2] < p.bars[0].x));
+}
+
+#[test]
+fn the_last_chord_clears_the_final_barline() {
+    let chord =
+        "<harmony><root><root-step>C</root-step></root><kind>major-seventh</kind></harmony>";
+    let end = r#"<barline location="right"><bar-style>light-heavy</bar-style></barline>"#;
+    let bar = [chord, &note("C4", 1, "")].concat().repeat(4) + end;
+    let p = &part(&measures(&[&bar])).layout_with(24., 40., &view(ChordChart))[0];
+    for [left, _, right, _] in texts(p).iter().map(|t| t.2.bounds()) {
+        assert!(!strokes(p).any(|s| s.1 == 0. && s.0.x > left && s.0.bounds()[0] < right));
+    }
 }

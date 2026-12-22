@@ -21,7 +21,7 @@ import alto
 TARGET = Path(__file__).with_name("src") / "font.rs"
 FAMILY = "Stand Alto"
 POSTSCRIPT_NAME = "StandAlto-Regular"
-VERSION = "1.003"
+VERSION = "1.004"
 
 
 def master():
@@ -44,9 +44,9 @@ def master():
     for level, value in enumerate(["16th", "32nd", "64th", "128th", "256th", "512th", "1024th"]):
         g = font.newGlyph(f"metNote{value}Up")
         g.unicode = 0xECA9 + 2 * level
-        g.width = 499
+        g.width = 514
         font["metNoteQuarterUp"].draw(g.getPen())
-        font[f"flag{value}Up"].draw(TransformPen(g.getPen(), (1, 0, 0, 1, 260, 836)))
+        font[f"flag{value}Up"].draw(TransformPen(g.getPen(), (1, 0, 0, 1, 263, 836)))
     # Mirror a glyph across its baseline, its center or both, or stand it on end.
     across, turned, both = (1, 0, 0, -1, 0), (-1, 0, 0, 1, 1), (-1, 0, 0, -1, 1)
     for code, name, base, (xx, xy, yx, yy, shift) in [
@@ -74,7 +74,7 @@ def master():
     g.unicode = 0xE56F
     g.width = font["ornamentTurn"].width
     font["ornamentTurn"].draw(g.getPen())
-    parse_path("M266 -70V250H296V-70Z", g.getPen())
+    parse_path("M245 -70V250H275V-70Z", g.getPen())
     # Mark octave clefs with small time signature digits.
     for code, name, base, digits, x, y in [
         (0xE051, "gClef15mb", "gClef", "15", 140, -735),

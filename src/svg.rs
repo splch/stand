@@ -84,7 +84,8 @@ impl Item {
                 let head = matches!(code, 0xe0a0..=0xe100 | 0xe1b0..=0xe1bf | 0xe93c..=0xe93d | 0xe95c..=0xe95d | 0xe990);
                 let note = format!(r#" data-note="{}""#, escape(id));
                 format!(
-                    r##"<use href="#a{code:X}" transform="translate({x} {y}) scale({:.4})"{}{}{}/>"##,
+                    r##"<use href="#a{code:X}" transform="translate({x} {y}) scale({:.4} {:.4})"{}{}{}/>"##,
+                    across(*code, *scale) * GLYPH_SCALE,
                     scale * GLYPH_SCALE,
                     fill.unwrap_or_default(),
                     when(head, r#" class="notehead""#),
@@ -102,7 +103,7 @@ impl Item {
                 let (u, v) = (x + q(*width), y + q(*dy));
                 // The return curve thickens the middle but shares both endpoints.
                 let h = q(*rise);
-                let weight = rise.signum() * if large { 0.36 } else { 0.24 } / width.hypot(*dy);
+                let weight = rise.signum() * if large { 0.36 } else { 0.19 } / width.hypot(*dy);
                 let (i, j) = (q(-dy * weight), h + q(width * weight));
                 let (c, d, e, f) = (b + i, v + j, a + i, y + j);
                 format!(
@@ -122,7 +123,7 @@ impl Item {
                 ),
                 escape(text)
             ),
-            Shape::Dot => format!(r#"<circle cx="{x}" cy="{y}" r="32"/>"#),
+            Shape::Dot => format!(r#"<circle cx="{x}" cy="{y}" r="40"/>"#),
         }
     }
 }

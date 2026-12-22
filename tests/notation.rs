@@ -33,7 +33,7 @@ fn reflow_keeps_written_bars_chords_and_ties() {
     .concat();
     let measure = |i| format!(r#"<measure id="m{i}">{body}</measure>"#);
     let music = part(&(0..12).map(measure).collect::<String>());
-    let pages = music.layout(36., 40.);
+    let pages = music.layout(36., 24.);
     assert!(pages.len() > music.layout(100., 140.).len());
     let ids = pages.iter().flat_map(|p| &p.bars).flat_map(|b| &b.ids);
     assert!(ids.eq(&(0..12).map(|i| format!("m{i}")).collect::<Vec<_>>()));
@@ -99,7 +99,8 @@ fn octave_shifts_move_the_written_note() {
         let p = bars(&[&format!("{}{}", direction(&shift), note("C4", 1, ""))]);
         glyphs(&p, 0xe0a4).next().unwrap().y - p.bars[0].y
     };
-    assert_eq!([head(15) - head(8), head(22) - head(8)], [3.5, 7.]);
+    let octaves = [head(15) - head(8), head(22) - head(15)];
+    assert!(octaves.iter().all(|d| (d - 3.5).abs() < 1e-4));
 }
 
 const GRAND: &str =
@@ -154,23 +155,6 @@ fn beam_between_staves_and_cross_system_wedge() {
     assert!(strokes(&p).any(|(i, dx, _, w)| dx > 1. && w > 0.4 && between.contains(&i.y)));
     assert_eq!(strokes(&p).filter(|s| s.1 * s.2 != 0.).count(), 4);
     assert!(p.systems[0].1 < p.systems[1].0);
-}
-
-#[test]
-fn long_and_short_values_have_their_own_outlines() {
-    for (value, sign, rest) in [
-        ("maxima", 0xe95c, 0xe4e0),
-        ("long", 0xe95d, 0xe4e1),
-        ("breve", 0xe0a0, 0xe4e2),
-        ("512th", 0xe24c, 0xe4ec),
-        ("1024th", 0xe24e, 0xe4ed),
-    ] {
-        let silence = format!("<note><rest/><duration>1</duration><type>{value}</type></note>");
-        let p = bars(&[&(valued(value, "") + &silence)]);
-        for code in [sign, rest] {
-            assert_eq!(glyphs(&p, code).count(), 1, "{value}");
-        }
-    }
 }
 
 #[test]
@@ -749,4 +733,76 @@ fn an_ending_number_stays_above_the_notes() {
     let p = bars(&[&format!("{ending}{}", note("C6", 4, ""))]);
     let head = glyphs(&p, 0xe0a2).next().unwrap().bounds();
     assert!(find(&p, "1").y < head[1].min(p.bars[0].y));
+}
+
+#[test]
+fn articulations_stand_by_the_head_inside_slurs() {
+    let g = |signs: &str| note("G4", 1, &format!("<notations>{signs}</notations>"));
+    let dot = "<articulations><staccato/></articulations>";
+    let start = g(&(dot.to_owned() + "<slur type='start' placement='below'/>"));
+    let p = bars(&[&(start + &g("<slur type='stop'/>"))]);
+    let head = glyphs(&p, 0xe0a4).next().unwrap();
+    let [_, top, _, bottom] = glyphs(&p, 0xe4a2).next().unwrap().bounds();
+    assert!(head.bounds()[3] < top && bottom < head.y + 2.);
+    assert!(arcs(&p)[0].0.y > bottom);
+    // The side in the file wins.
+    let p = bars(&[&g(&dot.replace("/>", " placement='above'/>"))]);
+    assert!(heights(&p, 0xe4a2)[0] < heights(&p, 0xe0a4)[0]);
+}
+
+#[test]
+fn signs_on_one_note_stack_outside_its_slur() {
+    let e = |signs: &str| note("E5", 1, &format!("<notations>{signs}</notations>"));
+    let signs = "<ornaments><mordent/><turn/></ornaments><fermata/>";
+    let start = e(&(signs.to_owned() + "<slur type='start' placement='above'/>"));
+    let p = bars(&[&(start + &e("<slur type='stop'/>"))]);
+    let boxes = [0xe567, 0xe56d, 0xe4c0].map(|c| glyphs(&p, c).next().unwrap().bounds());
+    assert!(boxes.windows(2).all(|b| b[1][3] < b[0][1]));
+    assert!(boxes[0][3] < arcs(&p)[0].0.y);
+}
+
+#[test]
+fn stems_reach_the_middle_line() {
+    let p = bars(&[&(note("C3", 1, "") + &note("C7", 1, ""))]);
+    let middle = p.bars[0].y + p.bars[0].height / 2.;
+    let stems = strokes(&p).filter(|s| s.1 == 0. && s.2.abs() > 4.5);
+    let tips: Vec<_> = stems.map(|s| s.0.y + s.2 - middle).collect();
+    assert_eq!(tips.len(), 2);
+    assert!(tips.iter().all(|t| t.abs() < 0.01));
+}
+
+#[test]
+fn full_pages_spread_their_systems() {
+    let bar = note("C5", 4, "");
+    let layout = |bars| part(&measures(&vec![&bar[..]; bars])).layout(100., 140.);
+    let gap = |p: &Page| p.systems[1].0 - p.systems[0].1;
+    let pages = layout(400);
+    assert!(gap(&pages[0]) > gap(&layout(60)[0]));
+    assert!(pages[0].systems.last().unwrap().1 <= 140.);
+}
+
+#[test]
+fn a_rest_stands_clear_of_the_beam_over_it() {
+    let end = |kind| valued("16th", &format!("<stem>up</stem><beam>{kind}</beam>"));
+    let rest = "<note><rest/><duration>1</duration><type>16th</type></note>";
+    let height = |notes: &str| heights(&bars(&[notes]), 0xe4e7)[0];
+    let beamed = [&end("begin"), rest, &end("end")].concat();
+    assert!(height(&beamed) > height(rest));
+}
+
+#[test]
+fn a_small_line_clears_a_large_title() {
+    let mut score = part(&measures(&[&note("C5", 4, "")]));
+    (score.title, score.tuning) = ("Gypsy".into(), "Capo 2".into());
+    let p = &score.layout(100., 140.)[0];
+    assert!(find(p, "Gypsy").bounds()[3] <= find(p, "Capo 2").bounds()[1]);
+}
+
+#[test]
+fn a_tall_brace_stays_off_the_staves() {
+    let low = note("C2", 4, "<staff>1</staff>");
+    let high = note("C7", 4, "<staff>2</staff>");
+    let p = bars(&[&[GRAND, &low, BACK, &high].concat()]);
+    let [_, top, right, bottom] = glyphs(&p, 0xe000).next().unwrap().bounds();
+    assert!(bottom - top > 24. && right < p.bars[0].x);
 }

@@ -160,7 +160,7 @@ pub(super) fn half_width(n: &Note, s: Staff) -> f32 {
     let pitches = n.heads.iter().filter_map(|h| h.pitch);
     pitches
         .map(|p| spacing::text_width(&s.degree(p.step, p.alter, false), 2.) / 2.)
-        .fold(0.6, f32::max)
+        .fold(0.52, f32::max)
 }
 
 // Show complete extra beats as dashes, and fractional beats as dots.
@@ -184,13 +184,13 @@ impl Page {
             let (text, id) = (s.degree(p.step, p.alter, false), h.id.clone());
             self.put(x, y, Shape::Digit { text, id });
             for k in 0..octave.unsigned_abs() {
-                let offset = 1.5 + f32::from(k) * 0.84;
-                let lines = f32::from((n.value - 2).max(0)) * 0.6;
+                let offset = 1.59 + f32::from(k) * 0.93;
+                let lines = f32::from((n.value - 2).max(0)) * 0.54;
                 let up = octave > 0;
                 let y = if up { y - offset } else { y + offset + lines };
                 self.put(x, y, Shape::Dot);
             }
-            let top = y - 1.4 - f32::from(octave.max(0)) * 0.84;
+            let top = y - 1.25 - f32::from(octave.max(0)) * 0.93;
             if let Some(tie) = h.tie.1
                 && let Some((start, from, rise)) = carry.close(tie, x, top)
             {
@@ -199,17 +199,17 @@ impl Page {
             if let Some(tie) = h.tie.0 {
                 carry.open(tie, x, top, -0.9);
             }
-            y -= 3.1 + f32::from(octave.unsigned_abs()) * 0.84;
+            y -= 3.2 + f32::from(octave.unsigned_abs()) * 0.93;
         }
         for k in 0..(n.value - 2).max(0) {
-            self.line(x - 0.7, 3.25 + f32::from(k) * 0.6, 1.4, 0., 0.13);
+            self.line(x - 0.7, 3.35 + f32::from(k) * 0.54, 1.4, 0., 0.13);
         }
         let (dashes, dots) = extensions(n);
         for k in 0..dots {
-            self.put(x + edge + 0.71 + k as f32 * 0.55, 2., Shape::Dot);
+            self.put(x + edge + 0.8 + k as f32 * 0.69, 2., Shape::Dot);
         }
         for k in 0..dashes {
-            let x = x + edge + 0.78 + k as f32 * 1.6 + dots as f32 * 0.55;
+            let x = x + edge + 0.78 + k as f32 * 1.6 + dots as f32 * 0.69;
             self.line(x, 2., 1., 0., 0.13);
         }
     }
