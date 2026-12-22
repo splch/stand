@@ -3,9 +3,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 use std::ops::Range;
 
-// Bound work on malformed input independently of the parser's node limit.
+// Bound the edits and the nesting of malformed input.
 const LIMIT: usize = 256;
-const MAX_REPAIR_BYTES: usize = 64 * 1024 * 1024;
 
 /// Return well-formed XML unchanged or try one repair pass.
 /// Inferred end tags can change the document's meaning.
@@ -35,7 +34,7 @@ impl Reader {
         let mut warnings = Vec::new();
         let mut result = Document::parse_with_options(xml, options());
         if recover
-            && xml.len() <= MAX_REPAIR_BYTES
+            && xml.len() <= 1 << 26
             && let Err(error) = &result
             && can_repair(error)
             && let Some(fixed) = fix(xml, &mut warnings)
@@ -62,10 +61,8 @@ fn can_repair(error: &Error) -> bool {
     )
 }
 
-struct Open<'a> {
-    name: &'a str,
-    children: Vec<(&'a str, usize)>,
-}
+// An open element's name and its children's names and positions.
+type Open<'a> = (&'a str, Vec<(&'a str, usize)>);
 
 // Later siblings can reveal where a missing end tag belongs.
 fn fix(xml: &str, warnings: &mut Vec<String>) -> Option<String> {
@@ -102,69 +99,58 @@ fn fix(xml: &str, warnings: &mut Vec<String>) -> Option<String> {
         let close = s.starts_with("</");
         i += if close { 2 } else { 1 };
         let name = xml[i..].split([' ', '\r', '\n', '\t', '/', '>']).next()?;
-        if name.is_empty() || name.len() > 512 || name.contains('<') {
+        if name.is_empty() || name.contains('<') {
             return None;
         }
         i += name.len();
         if close {
             i = xml.len() - xml[i..].trim_start().strip_prefix('>')?.len();
-            let Some(pos) = stack.iter().rposition(|e| e.name == name) else {
+            let Some(pos) = stack.iter().rposition(|e| e.0 == name) else {
                 edits.push((start..i, String::new(), "removed stray end tag"));
                 continue;
             };
             while stack.len() > pos + 1 {
                 let open = stack.pop()?;
-                missing.push((open, stack.last()?.name, start));
+                missing.push((open, stack.last()?.0, start));
             }
-            let open = stack.pop()?;
+            let (_, children) = stack.pop()?;
             if pairs.len() < 65_536 {
-                pairs.extend(open.children.into_iter().map(|(child, _)| (name, child)));
+                pairs.extend(children.into_iter().map(|(child, _)| (name, child)));
             }
             continue;
         }
 
-        if let Some(parent) = stack.last_mut().filter(|p| p.children.len() < LIMIT) {
-            parent.children.push((name, start));
+        if let Some((_, children)) = stack.last_mut().filter(|p| p.1.len() < LIMIT) {
+            children.push((name, start));
         }
         i = attributes(xml, i, &mut edits)?;
         if xml[i..].starts_with("/>") {
             i += 2;
-        } else {
-            if stack.len() >= LIMIT {
-                return None;
-            }
-            stack.push(Open {
-                name,
-                children: vec![],
-            });
+        } else if stack.len() < LIMIT {
+            stack.push((name, vec![]));
             i += 1;
+        } else {
+            return None;
         }
     }
 
     while let Some(open) = stack.pop() {
-        missing.push((open, stack.last().map_or("", |p| p.name), xml.len()));
-    }
-    if edits.len() + missing.len() > LIMIT {
-        return None;
+        missing.push((open, stack.last().map_or("", |p| p.0), xml.len()));
     }
     // Close before the first likely sibling, otherwise at the parent's end.
-    for (open, parent, end) in missing {
-        let at = open
-            .children
-            .into_iter()
-            .find(|&(child, _)| {
-                !pairs.contains(&(open.name, child))
-                    && (child == open.name || pairs.contains(&(parent, child)))
-            })
-            .map_or(end, |(_, pos)| pos);
+    for ((name, children), parent, end) in missing {
+        let misplaced = |&(child, _): &(&str, usize)| {
+            !pairs.contains(&(name, child)) && (child == name || pairs.contains(&(parent, child)))
+        };
+        let at = children.into_iter().find(misplaced).map_or(end, |c| c.1);
         let action = if at == xml.len() {
             "inserted end tag at end of file (possible truncation)"
         } else {
             "inserted end tag"
         };
-        edits.push((at..at, format!("</{}>", open.name), action));
+        edits.push((at..at, format!("</{name}>"), action));
     }
-    if edits.is_empty() {
+    if edits.is_empty() || edits.len() > LIMIT {
         return None;
     }
     edits.sort_by_key(|e| e.0.start);
@@ -191,7 +177,7 @@ fn attributes(xml: &str, mut i: usize, edits: &mut Vec<Edit>) -> Option<usize> {
         if rest.starts_with('>') || rest.starts_with("/>") {
             return Some(start);
         }
-        if i == start || edits.len() >= LIMIT || seen.len() >= LIMIT {
+        if i == start || edits.len() >= LIMIT {
             return None;
         }
         let (key, raw) = rest.split_once('=')?;
@@ -204,13 +190,9 @@ fn attributes(xml: &str, mut i: usize, edits: &mut Vec<Edit>) -> Option<usize> {
         let (value, quoted) = match raw.chars().next()? {
             q @ ('"' | '\'') => (raw[1..].split_once(q)?.0, true),
             _ => {
-                let stop = raw.find([' ', '\r', '\n', '\t', '>'])?;
-                let (value, tail) = raw.split_at(stop);
-                let value = if tail.starts_with('>') {
-                    value.strip_suffix('/').unwrap_or(value)
-                } else {
-                    value
-                };
+                let (value, tail) = raw.split_at(raw.find([' ', '\r', '\n', '\t', '>'])?);
+                let empty = tail.starts_with('>').then(|| value.strip_suffix('/'));
+                let value = empty.flatten().unwrap_or(value);
                 if value.is_empty() || value.contains(['<', '"', '\'', '=']) {
                     return None;
                 }
