@@ -27,7 +27,8 @@ fn strings_break_around_frets_and_bends_keep_their_targets() {
         }
         let svg = p.svg();
         assert!(svg.contains(">12</text>") && svg.contains(">x</text>"));
-        assert!(svg.contains("↑full ↓R"));
+        // The bend rises to its label and falls back to the string.
+        assert_eq!(svg.matches(">full</text>").count(), 1);
     }
 }
 
@@ -110,4 +111,21 @@ fn octave_shifts_do_not_change_strings_and_frets_have_room() {
     assert!((frets[0].y - p.bars[0].y - p.bars[0].height / 5.).abs() < 0.001);
     let [a, b] = [frets[0].bounds(), frets[1].bounds()];
     assert!(a[2] < b[0] || b[2] < a[0]);
+}
+
+#[test]
+fn a_staff_can_leave_tab() {
+    let clef = |sign| format!("<attributes><clef><sign>{sign}</sign></clef></attributes>");
+    let tab = "<note><duration>1</duration><notations><technical><string>1</string><fret>0</fret></technical></notations></note>";
+    let note = "<note><pitch><step>C</step><octave>4</octave></pitch><duration>1</duration></note>";
+    let (tab_clef, g) = (clef("TAB"), clef("G"));
+    for (end, start) in [("", g.as_str()), (g.as_str(), "")] {
+        let p = part(&format!(
+            "<measure>{tab_clef}{tab}{end}</measure><measure>{start}{note}</measure>"
+        ))
+        .excerpt(60., 2);
+        assert_eq!(frets(&p).len(), 1);
+        assert_eq!(glyphs(&p, 0xe0a4).count(), 1);
+        assert_eq!(p.bars[1].height, 4.);
+    }
 }

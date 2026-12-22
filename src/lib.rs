@@ -4,12 +4,14 @@ mod font;
 mod layout;
 mod marks;
 mod musicxml;
+mod mxl;
 mod repair;
 mod spacing;
 mod svg;
 mod tab;
 mod views;
 
+pub use mxl::decode;
 pub use repair::repair_xml;
 use views::Pitch;
 pub use views::{LayoutOptions, NotationMode, Wind};
@@ -22,14 +24,27 @@ pub struct Score {
     /// Repairs to the XML and MusicXML.
     pub warnings: Vec<String>,
     pub title: String,
+    pub subtitle: String,
     pub composer: String,
+    pub lyricist: String,
+    /// Copyright line at the foot of the first page.
+    pub rights: String,
     /// Staff spaces reserved on the first page for a figure the host draws.
     pub figure_height: f32,
     pub frames: Vec<(String, Vec<i16>)>,
     pub tuning: String,
     names: Vec<String>,
     short: Vec<String>,
+    groups: Vec<Group>,
     bars: Vec<Bar>,
+}
+
+// Staves joined by a bracket or brace at the left of each system.
+#[derive(Clone)]
+struct Group {
+    staves: std::ops::RangeInclusive<usize>,
+    symbol: String,
+    barline: bool,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -46,13 +61,16 @@ struct Staff {
     grand: bool,
     strings: u8,
     paired: bool,
+    size: f32,
 }
 
 #[derive(Clone, Default)]
 struct Bar {
     ids: Vec<String>,
+    number: String,
     staves: Vec<Staff>,
     clefs: Vec<(usize, u32, Staff)>,
+    octaves: Vec<(usize, u32, f32)>,
     meters: Vec<(usize, Meter)>,
     notes: Vec<Note>,
     repeat: bool,
@@ -63,6 +81,8 @@ struct Bar {
     stop_ending: bool,
     styles: Vec<(u8, bool)>,
     duration: u32,
+    new_line: bool, // the file starts a line or a page here
+    new_page: bool,
 }
 
 #[derive(Clone)]
@@ -80,6 +100,23 @@ struct Mark {
     text: String,
     nashville: Option<String>,
     below: bool,
+    line: LineEnd,
+}
+
+// Set one end of a line apart from others of its kind.
+#[derive(Clone, Copy, Default)]
+struct LineEnd {
+    number: u8,
+    stroke: Option<Stroke>,
+    hook: bool,
+    star: bool, // the sign that lifts the pedal
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Stroke {
+    Solid,
+    Dashed,
+    Wave,
 }
 
 #[derive(Clone, Copy, Default, PartialEq)]
@@ -93,18 +130,42 @@ enum Beam {
     Backward,
 }
 
-#[derive(PartialEq, Eq, PartialOrd, Ord)]
-enum Curve {
-    Tie(u32, i16, u8),
-    Slur(u8),
-}
+// A curve's ID, and whether it joins two staves.
+type Link = (u32, bool);
 
 #[derive(Clone)]
 struct Span {
-    number: u8,
+    link: Link,
     start: bool,
     side: Option<f32>,
     glissando: bool,
+    stroke: Stroke,
+}
+
+#[derive(Clone)]
+struct Tuplet {
+    number: u8,
+    text: String,
+    end: Option<u32>,
+    bracket: Option<bool>,
+    below: Option<bool>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Arpeggio {
+    Wave,
+    Up,
+    Down,
+    Bracket,
+}
+
+#[derive(Clone)]
+struct Lyric {
+    verse: usize,
+    text: String,
+    hyphen: bool,
+    dots: i8,
+    extend: Option<bool>, // whether a line starts or stops here
 }
 
 #[derive(Clone, Default)]
@@ -120,13 +181,15 @@ struct Note {
     beams: [Beam; 8],
     dots: usize,
     grace: bool,
+    cue: bool,
     spans: Vec<Span>,
     polyphonic: bool,
     tremolo: u8,
-    arpeggio: Option<i8>,
+    tremolo_start: Option<bool>, // one end of a two-note tremolo
+    arpeggio: Option<Arpeggio>,
     marks: Vec<u16>,
-    tuplet: String,
-    lyrics: Vec<(usize, String, i8)>,
+    tuplet: Option<Tuplet>,
+    lyrics: Vec<Lyric>,
     rest_y: Option<f32>,
     grace_slash: bool,
     dx: f32,
@@ -135,18 +198,29 @@ struct Note {
 #[derive(Clone, Default)]
 struct Head {
     pitch: Option<Pitch>,
-    color: Option<u8>,
+    color: Option<u32>,
     id: String,
     y: f32,
     accidental: Option<u16>,
-    tie: (bool, bool),
+    enclosure: Option<u16>, // the left bracket of an accidental
+    parentheses: bool,
+    let_ring: bool,
+    bends: Vec<Bend>,
+    tie: (Option<Link>, Option<Link>), // start, stop
     tie_side: Option<f32>,
-    tie_number: u8,
     dx: f32,
     accidental_x: f32,
     fret: Option<String>,
     slide: bool,
     symbol: Option<u16>,
+}
+
+// The pitch a guitar string reaches, in whole tones.
+#[derive(Clone)]
+struct Bend {
+    to: f32,
+    pre: bool,
+    bar: bool,
 }
 
 /// A laid-out page, measured rightward and downward from the top left.
@@ -197,7 +271,8 @@ pub enum Shape {
     },
     Glyph {
         code: u16,
-        color: Option<u8>,
+        /// Red, green and blue bytes.
+        color: Option<u32>,
         scale: f32,
         id: String,
     },

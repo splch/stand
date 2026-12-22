@@ -97,11 +97,8 @@ impl Item {
                     r##"<use href="#{FACE}{code:X}" transform="translate({x} {y}) scale({:.4})""##,
                     scale * GLYPH_SCALE
                 )?;
-                if let Some(i) = color {
-                    let fill = [
-                        "#cb2727", "#d96000", "#ac8400", "#348641", "#087c92", "#454dba", "#912884",
-                    ][usize::from(*i) % 7];
-                    write!(svg, r#" fill="{fill}""#)?;
+                if let Some(rgb) = color {
+                    write!(svg, r##" fill="#{:06x}""##, rgb & 0xffffff)?;
                 }
                 if matches!(code, 0xe0a0..=0xe100 | 0xe1b0..=0xe1bf | 0xe93c..=0xe93d | 0xe95c..=0xe95d | 0xe990)
                 {
@@ -124,25 +121,35 @@ impl Item {
                 let (u, v) = (x + q(*width), y + q(*dy));
                 // The return curve thickens the middle but shares both endpoints.
                 let h = q(*rise);
-                let k = h + q(rise.signum() * if large { 0.36 } else { 0.24 });
+                let weight = rise.signum() * if large { 0.36 } else { 0.24 } / width.hypot(*dy);
+                let (i, j) = (q(-dy * weight), h + q(width * weight));
                 write!(
                     svg,
-                    r#"<path d="M{x} {y}C{a} {} {b} {} {u} {v}C{b} {} {a} {} {x} {y}Z"/>"#,
+                    r#"<path d="M{x} {y}C{a} {} {b} {} {u} {v}C{} {} {} {} {x} {y}Z"/>"#,
                     y + h,
                     v + h,
-                    v + k,
-                    y + k
+                    b + i,
+                    v + j,
+                    a + i,
+                    y + j
                 )
             }
             Shape::Text { text, size, role } => {
                 let family = if large { "" } else { r#" font-family="serif""# };
-                let style = match *role {
-                    "harm implied" => r#" font-style="italic""#,
-                    _ => "",
+                let bold = if role.contains("bold") {
+                    r#" font-weight="bold""#
+                } else {
+                    ""
+                };
+                let slanted = role.contains("italic") || *role == "harm implied";
+                let italic = if slanted {
+                    r#" font-style="italic""#
+                } else {
+                    ""
                 };
                 write!(
                     svg,
-                    r#"<text x="{x}" y="{y}"{family} font-size="{}" class="{role}"{style} text-anchor="middle">{}</text>"#,
+                    r#"<text x="{x}" y="{y}"{family} font-size="{}" class="{role}"{bold}{italic} text-anchor="middle">{}</text>"#,
                     q(*size),
                     escape(text)
                 )

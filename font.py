@@ -21,7 +21,7 @@ import alto
 TARGET = Path(__file__).with_name("src") / "font.rs"
 FAMILY = "Stand Alto"
 POSTSCRIPT_NAME = "StandAlto-Regular"
-VERSION = "1.002"
+VERSION = "1.003"
 
 
 def master():
@@ -49,15 +49,49 @@ def master():
         g.width = 499
         font["metNoteQuarterUp"].draw(g.getPen())
         font[f"flag{value}Up"].draw(TransformPen(g.getPen(), (1, 0, 0, 1, 260, 836)))
-    for code, name, base, flip in [
-        (0xE4A1, "articAccentBelow", "articAccentAbove", 1),
-        (0xE4C1, "fermataBelow", "fermataAbove", -1),
-        (0xE568, "ornamentTurnInverted", "ornamentTurn", -1),
+    # Mirror a glyph across its baseline, its center or both, or stand it on end.
+    across, turned, both = (1, 0, 0, -1, 0), (-1, 0, 0, 1, 1), (-1, 0, 0, -1, 1)
+    for code, name, base, (xx, xy, yx, yy, shift) in [
+        (0xE004, "bracketBottom", "bracketTop", across),
+        (0xE26B, "accidentalParensRight", "accidentalParensLeft", turned),
+        (0xE26D, "accidentalBracketRight", "accidentalBracketLeft", turned),
+        (0xE4A1, "articAccentBelow", "articAccentAbove", (1, 0, 0, 1, 0)),
+        (0xE4C1, "fermataBelow", "fermataAbove", across),
+        (0xE568, "ornamentTurnInverted", "ornamentTurn", across),
+        (0xE56A, "ornamentTurnUp", "ornamentTurn", (0, 1, 1, 0, 0)),
+        (0xE56B, "ornamentTurnUpS", "ornamentTurn", (0, 1, -1, 0, 0.4)),
+        (0xE5D5, "brassDoitMedium", "brassScoop", both),
+        (0xE5D7, "brassFallLipShort", "brassScoop", turned),
+        (0xE5E0, "brassPlop", "brassScoop", across),
+        (0xE662, "keyboardPedalHeel2", "keyboardPedalHeel1", across),
+        (0xE665, "keyboardPedalToe2", "keyboardPedalToe1", across),
+    ]:
+        g = font.newGlyph(name)
+        g.unicode = code
+        width = font[base].width
+        g.width = width if xx else round(0.4 * width)
+        font[base].draw(TransformPen(g.getPen(), (xx, xy, yx, yy, round(shift * width), 0)))
+    # Cross a turn with a stroke.
+    g = font.newGlyph("ornamentHaydn")
+    g.unicode = 0xE56F
+    g.width = font["ornamentTurn"].width
+    font["ornamentTurn"].draw(g.getPen())
+    parse_path("M266 -70V250H296V-70Z", g.getPen())
+    # Mark octave clefs with small time signature digits.
+    for code, name, base, digits, x, y in [
+        (0xE051, "gClef15mb", "gClef", "15", 140, -735),
+        (0xE054, "gClef15ma", "gClef", "15", 280, 1180),
+        (0xE05D, "cClef8vb", "cClef", "8", 224, -640),
+        (0xE063, "fClef15mb", "fClef", "15", 170, -700),
+        (0xE066, "fClef15ma", "fClef", "15", 85, 385),
     ]:
         g = font.newGlyph(name)
         g.unicode = code
         g.width = font[base].width
-        font[base].draw(TransformPen(g.getPen(), (1, 0, 0, flip, 0, 0)))
+        font[base].draw(g.getPen())
+        for i, digit in enumerate(digits):
+            pen = RoundingPen(g.getPen())
+            font[f"timeSig{digit}"].draw(TransformPen(pen, (0.5, 0, 0, 0.5, x + 150 * i, y)))
     return font
 
 

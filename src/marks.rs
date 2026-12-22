@@ -29,8 +29,6 @@ fn plain(s: &str) -> String {
             0xe52b => "pp",
             0xe52c => "mp",
             0xe52d => "mf",
-            0xe650 => "Ped.",
-            0xe655 => "*",
             0xe66e => "R.H.",
             0xe6ae => "Crotales",
             0xe6d0 => "Timpani",
@@ -127,8 +125,21 @@ fn symbol(c: char) -> Option<u16> {
     })
 }
 
+// The first control characters switch the style of the words after them.
+fn style(c: char) -> Option<&'static str> {
+    let i = (c as usize).wrapping_sub(1);
+    ["", "bold", "italic", "bold italic"].get(i).copied()
+}
+
+fn styled(e: Node, bold: bool) -> char {
+    let bold = e.attribute("font-weight").map_or(bold, |w| w == "bold");
+    let italic = e.attribute("font-style") == Some("italic");
+    char::from(1 + u8::from(bold) + 2 * u8::from(italic))
+}
+
 enum Run<'a> {
     Words(&'a str),
+    Style(&'static str),
     Sign(u16, f32),
 }
 
@@ -137,15 +148,23 @@ fn runs(s: &str, size: f32, mut draw: impl FnMut(f32, Run)) -> f32 {
     let mut x = 0.;
     let mut start = 0;
     for (i, c) in s.char_indices() {
-        let Some(code) = symbol(c) else { continue };
+        let (run, advance) = match (style(c), symbol(c)) {
+            (Some(style), _) => (Run::Style(style), 0.),
+            (_, Some(code)) => {
+                let dynamic = (0xe520..=0xe526).contains(&code);
+                let (scale, gap) = if dynamic { (0.5, 0.) } else { (0.39, 0.25) };
+                let scale = size * scale;
+                (Run::Sign(code, scale), (font::glyph(code).0 + gap) * scale)
+            }
+            _ => continue,
+        };
         let words = &s[start..i];
         let width = text_width(words, size);
         draw(x + width / 2., Run::Words(words));
         x += width;
-        let scale = size * 0.39;
-        draw(x, Run::Sign(code, scale));
-        x += (font::glyph(code).0 + 0.25) * scale;
         start = i + c.len_utf8();
+        draw(x, run);
+        x += advance;
     }
     let width = text_width(&s[start..], size);
     draw(x + width / 2., Run::Words(&s[start..]));
@@ -162,6 +181,7 @@ impl Mark {
             below,
             dx: 0.,
             nashville: None,
+            line: LineEnd::default(),
         }
     }
     pub fn width(&self, size: f32) -> f32 {
@@ -230,6 +250,20 @@ fn harmony(n: Node, numbers: Option<Staff>) -> String {
         name("root-step", "root-alter")
     };
     let mut s = format!("{root}{kind}");
+    let degree = |d| {
+        let value = text(d, "degree-value");
+        let alter = musicxml::alteration(text(d, "degree-alter")).unwrap_or(0);
+        match (text(d, "degree-type"), alter) {
+            ("subtract", _) => format!("no{value}"),
+            ("add", 0) => format!("add{value}"),
+            _ => format!("{}{value}", views::accidental_text(alter)),
+        }
+    };
+    let degrees = children(n, "degree").filter(|&d| !musicxml::hidden(d));
+    let degrees: Vec<_> = degrees.map(degree).collect();
+    if !degrees.is_empty() {
+        s.push_str(&format!("({})", degrees.join(",")));
+    }
     if !text(n, "bass-step").is_empty() {
         s.push('/');
         s.push_str(&name("bass-step", "bass-alter"));
@@ -237,16 +271,26 @@ fn harmony(n: Node, numbers: Option<Staff>) -> String {
     s
 }
 
-pub fn read(
-    n: Node,
-    b: &mut Bar,
-    staff: usize,
-    time: u32,
-    octave: &mut f32,
-    frames: &mut Vec<(String, Vec<i16>)>,
-) {
-    let mut add =
-        |kind: &str, s: String, below| b.marks.push(Mark::new(staff, time, kind, s, below));
+// Spell dynamics with music glyphs, and set any added text as words.
+pub fn dynamics(e: Node) -> (&'static str, String) {
+    let mut kind = "dynamics";
+    let parts = e.children().filter(Node::is_element).map(|d| {
+        if d.has_tag_name("other-dynamics") {
+            kind = "words";
+            return plain(d.text().unwrap_or("")).trim().to_owned();
+        }
+        let glyph = |c| {
+            let i = "pmfrszn".find(c).map(|i| 0xe520 + i as u32);
+            i.and_then(char::from_u32).unwrap_or(c)
+        };
+        d.tag_name().name().chars().map(glyph).collect()
+    });
+    let parts: Vec<_> = parts.collect();
+    (kind, parts.join(" "))
+}
+
+pub fn read(n: Node, b: &mut Bar, staff: usize, time: u32, frames: &mut Vec<(String, Vec<i16>)>) {
+    let mark = |kind: &str, s: String, below| Mark::new(staff, time, kind, s, below);
     if n.has_tag_name("figured-bass") {
         let sign = |s| match s {
             "sharp" => "♯",
@@ -265,7 +309,7 @@ pub fn read(
             format!("{}{number}{}", sign(prefix), sign(suffix))
         };
         let stack: Vec<_> = children(n, "figure").map(figure).collect();
-        add("figures", stack.join("\n"), true);
+        b.marks.push(mark("figures", stack.join("\n"), true));
         return;
     }
     if n.has_tag_name("harmony") {
@@ -302,32 +346,78 @@ pub fn read(
     }
     let mut words = String::new();
     for e in children(n, "direction-type").flat_map(|e| e.children().filter(Node::is_element)) {
-        let kind = e.tag_name().name();
+        let mut kind = e.tag_name().name();
+        let mut line = LineEnd::default();
         let ty = e.attribute("type").unwrap_or("");
-        let below = n
-            .attribute("placement")
-            .map_or(matches!(kind, "pedal" | "wedge" | "dynamics"), |p| {
-                p == "below"
-            });
+        let low = matches!(kind, "pedal" | "wedge" | "dynamics");
+        let below = n.attribute("placement").map_or(low, |p| p == "below");
         let s = match kind {
             "words" => {
+                words.push(styled(e, false));
                 words.push_str(e.text().unwrap_or(""));
                 continue;
             }
-            "rehearsal" => plain(e.text().unwrap_or("")),
+            "rehearsal" => {
+                if e.attribute("enclosure") == Some("none") {
+                    kind = "words";
+                }
+                format!("{}{}", styled(e, true), plain(e.text().unwrap_or("")))
+            }
+            // List the pedals from left to right, each up, centered or down.
+            "harp-pedals" => {
+                let place = |step| {
+                    let mut pedals = children(e, "pedal-tuning");
+                    let pedal = pedals.find(|p| text(*p, "pedal-step") == step);
+                    let alter =
+                        pedal.and_then(|p| musicxml::alteration(text(p, "pedal-alter")).ok());
+                    match alter.unwrap_or(0).signum() {
+                        -1 => '^',
+                        0 => '-',
+                        _ => 'v',
+                    }
+                };
+                let steps = ["D", "C", "B", "E", "F", "G", "A"];
+                steps.map(place).iter().collect()
+            }
             "coda" | "segno" => String::new(),
             "metronome" => tempo(e),
             "dynamics" => {
-                let Some(d) = e.first_element_child() else {
-                    continue;
-                };
-                if d.has_tag_name("other-dynamics") {
-                    add("words", plain(d.text().unwrap_or("")), below);
-                    continue;
-                }
-                d.tag_name().name().into()
+                let (role, s) = dynamics(e);
+                kind = role;
+                s
             }
-            "wedge" | "pedal" => ty.into(),
+            "dashes" | "bracket" if matches!(ty, "start" | "stop") => {
+                let (usual, group) = match kind {
+                    "dashes" => (Stroke::Dashed, 0),
+                    _ => (Stroke::Solid, 128),
+                };
+                line.number = musicxml::number(e) | group;
+                line.stroke = Some(musicxml::stroke(e, usual));
+                line.hook = !matches!(e.attribute("line-end"), None | Some("none"));
+                kind = "line";
+                // A line starts with the words before it.
+                let words = plain(&std::mem::take(&mut words)).replace('\n', " ");
+                if ty == "stop" { ty.into() } else { words }
+            }
+            "wedge" | "pedal" if ty == "continue" => continue,
+            "wedge" => {
+                line.hook = e.attribute("niente") == Some("yes");
+                ty.into()
+            }
+            "pedal" => {
+                let ruled = e.attribute("line") == Some("yes");
+                let sign = e.attribute("sign").map_or(!ruled, |s| s == "yes");
+                line.stroke = ruled.then_some(Stroke::Solid);
+                line.hook = ruled && !matches!(ty, "discontinue" | "resume");
+                line.star = ty == "stop" && !ruled && sign;
+                let s = match ty {
+                    "stop" | "discontinue" => "stop",
+                    "start" | "change" if sign => "\u{e650}",
+                    "sostenuto" => "Sost.",
+                    _ => "",
+                };
+                s.into()
+            }
             "octave-shift" => {
                 let (octaves, down, up) = match e.attribute("size") {
                     Some("15") => (2., "15ma", "15mb"),
@@ -340,16 +430,19 @@ pub fn read(
                     "stop" => (0., "stop"),
                     _ => continue,
                 };
-                *octave = shift;
+                b.octaves.push((staff, time, shift));
+                line.stroke = Some(Stroke::Dashed);
+                line.hook = true;
                 label.into()
             }
             _ => continue,
         };
-        add(kind, s, below);
+        let mark = mark(kind, s, below);
+        b.marks.push(Mark { line, ..mark });
     }
-    if !words.is_empty() {
+    if words.contains(|c| style(c).is_none()) {
         let below = n.attribute("placement") == Some("below");
-        add("words", plain(&words), below);
+        b.marks.push(mark("words", plain(&words), below));
     }
 }
 
@@ -357,6 +450,16 @@ pub fn read(
 #[derive(Default)]
 pub struct Sky(BTreeMap<i32, (f32, f32)>);
 impl Sky {
+    // A staff holds its place even where it is empty.
+    pub fn new(left: f32, right: f32) -> Self {
+        let cells = (2. * left).floor() as i32..=(2. * right).ceil() as i32;
+        Self(cells.map(|x| (x, (0., 4.))).collect())
+    }
+    pub fn scale(&mut self, size: f32) {
+        for v in self.0.values_mut() {
+            *v = (v.0 * size, v.1 * size);
+        }
+    }
     pub fn include(&mut self, items: &[Item]) {
         for item in items {
             let [l, t, r, b] = item.bounds();
@@ -379,24 +482,19 @@ impl Sky {
         next.0
             .iter()
             .map(|(x, v)| self.0.get(x).map_or(4., |w| w.1) - v.0 + 2.)
-            .fold(9., f32::max)
+            .fold(5.8, f32::max)
     }
 }
 
-// A dynamic uses music glyphs only if we can set the entire marking.
-fn dynamic_glyph(c: char) -> Option<(u16, f32)> {
-    let code = 0xe520 + "pmfrsz".find(c)? as u16;
-    Some((code, font::glyph(code).0 * 0.9))
-}
-
-pub type Lines = BTreeMap<String, (String, bool, f32)>;
+// The lines still open, by kind and number, each from its left end.
+pub type Lines = BTreeMap<(String, u8), (f32, Mark)>;
 impl Page {
     pub(super) fn caption(&mut self, x: f32, y: f32, text: &str, size: f32, role: &'static str) {
         let size = match role {
             "label" | "" => size,
             _ => self.pick(size, size.max(1.85)),
         };
-        if text.chars().any(|c| symbol(c).is_some()) {
+        if text.contains(|c| symbol(c).is_some() || style(c).is_some()) {
             let w = runs(text, size, |_, _| {});
             self.inline(x - w / 2., y, text, size, role);
         } else {
@@ -404,14 +502,25 @@ impl Page {
         }
     }
 
-    fn inline(&mut self, x: f32, y: f32, s: &str, size: f32, role: &'static str) {
+    // Return the style of the last words.
+    fn inline(
+        &mut self,
+        x: f32,
+        y: f32,
+        s: &str,
+        size: f32,
+        mut role: &'static str,
+    ) -> &'static str {
         runs(s, size, |offset, run| match run {
             Run::Words(words) => self.text(x + offset, y, words, size, role),
+            Run::Style(style) => role = style,
             Run::Sign(code, scale) => {
-                let baseline = if code < 0xeca0 { y - scale } else { y };
+                let raised = code < 0xeca0 && !(0xe520..0xe700).contains(&code);
+                let baseline = if raised { y - scale } else { y };
                 self.glyph(x + offset, baseline, code, scale, "");
             }
         });
+        role
     }
 
     pub(super) fn directions(
@@ -422,104 +531,172 @@ impl Page {
         left: f32,
         right: f32,
     ) {
-        for (_, _, x) in open.values_mut() {
+        for (x, m) in open.values_mut() {
             *x = left;
+            m.line.hook = false;
+            if matches!(m.kind.as_str(), "line" | "trill" | "pedal") {
+                m.text.clear();
+            }
         }
         // Set chord names on one baseline before stacking tempo and rehearsal marks.
         marks.sort_by_key(|(_, m)| !matches!(m.kind.as_str(), "harmony" | "implied" | "effect"));
-        let harmony_y = sky.edge(left, right, false) - 1.;
+        let harmony_y = sky.edge(left, right, false) - 0.89;
         let mut spans = vec![];
         for (cx, m) in marks {
             let s = &m.text;
             let start = self.items.len();
-            let dynamic_width = if m.kind == "dynamics" && !s.is_empty() {
-                s.chars().try_fold(0., |w, c| Some(w + dynamic_glyph(c)?.1))
-            } else {
-                None
+            let w = match m.kind.as_str() {
+                "dynamics" => runs(s, 1.62, |_, _| {}),
+                _ => m.width(self.pick(1.75, 1.85)).max(2.),
             };
-            let w = dynamic_width.unwrap_or_else(|| m.width(self.pick(1.75, 1.85)).max(2.));
+            // Words begin at their beat. Other marks are centered on it.
+            let words = matches!(m.kind.as_str(), "words" | "metronome");
+            let cx = if words { cx + w / 2. - 0.6 } else { cx };
             let x = cx.min(right - w / 2.).max(left + w / 2.);
             let below = match m.kind.as_str() {
                 "dynamics" if self.large_print => true,
                 "fingering" if self.large_print => false,
                 _ => m.below,
             };
-            let y = sky.edge(x - w / 2., x + w / 2., below) + if below { 2. } else { -1. };
+            let y = sky.edge(x - w / 2., x + w / 2., below) + if below { 1.81 } else { -0.9 };
             match m.kind.as_str() {
                 "figures" => {
                     for (i, line) in s.lines().enumerate() {
-                        let y = y + i as f32 * self.pick(2., 2.6);
+                        let y = y + i as f32 * self.pick(2., 2.9);
                         self.caption(cx, y, line, 1.5, "figures");
                     }
                 }
                 "wind" => self.caption(cx, y, s, 1.4, "wind"),
                 "name" => self.caption(cx, y, s, 1.4, "name"),
-                "harmony" => self.caption(x, harmony_y, s, 1.7, "harm"),
-                "implied" => self.caption(x, harmony_y, s, 1.7, "harm implied"),
-                "effect" => self.caption(x, y, s, 1.55, "technique"),
-                "fingering" => self.caption(x, y, s, 1.4, "fing"),
-                "wedge" | "pedal" | "octave-shift" => {
-                    if let Some(line) = open.remove(&m.kind) {
-                        spans.push((line, cx));
+                "harmony" => self.caption(x, harmony_y, s, 1.98, "harm"),
+                "implied" => self.caption(x, harmony_y, s, 1.98, "harm implied"),
+                "effect" => self.caption(x, y, s, 1.48, "technique"),
+                "fingering" => self.caption(x, y, s, 1.27, "fing"),
+                "wedge" | "pedal" | "octave-shift" | "line" | "trill" => {
+                    let key = (m.kind.clone(), m.line.number);
+                    let mut next = m.clone();
+                    if let Some((from, last)) = open.remove(&key) {
+                        // A pedal sign and a line that start together are one mark.
+                        if m.kind == "pedal" && from == cx && s != "stop" {
+                            next.text = last.text + s;
+                        } else {
+                            spans.push((from, last, cx, m.line));
+                        }
                     }
                     if s != "stop" {
-                        let label = if m.kind == "pedal" { "Ped." } else { s };
-                        open.insert(m.kind.clone(), (label.into(), m.below, cx));
+                        open.insert(key, (cx, next));
                     }
                 }
                 "segno" => self.glyph(x - 1., y - 0.8, 0xe047, 0.8, ""),
                 "coda" => self.glyph(x - 1., y - 0.8, 0xe048, 0.8, ""),
+                "harp-pedals" => {
+                    self.line(x - 3., y - 1., 6., 0., 0.13);
+                    self.line(x - 0.4, y - 2., 0., 2., 0.13);
+                    for (i, place) in s.chars().enumerate() {
+                        let x = x - 2.6 + 0.8 * i as f32 + if i > 2 { 0.6 } else { 0. };
+                        let top = match place {
+                            '^' => 2.,
+                            '-' => 1.5,
+                            _ => 1.,
+                        };
+                        self.line(x, y - top, 0., 1., 0.25);
+                    }
+                }
                 "words" | "metronome" | "rehearsal" => {
-                    let size = self.pick(1.7, 1.85);
+                    let size = self.pick(1.5, 1.85);
                     let room = (right - left).max(1.);
                     let lines = spacing::wrap(s, size, room);
-                    let step = size * 1.8;
-                    let mut y = if below {
-                        y + size
-                    } else {
-                        y - lines.len().saturating_sub(1) as f32 * step
-                    };
+                    let step = size * 1.6;
+                    let boxed = m.kind == "rehearsal";
+                    let rise = lines.len().saturating_sub(1) as f32 * step;
+                    let mut y = if boxed { y - 0.5 } else { y };
+                    y += if below { size } else { -rise };
+                    let mut role = "";
                     for line in lines {
                         let width = runs(&line, size, |_, _| {});
                         let scale = (room / width).min(1.);
                         let start = (cx - width * scale / 2.)
                             .min(right - width * scale)
                             .max(left);
-                        self.inline(start, y, &line, size * scale, "");
+                        if boxed {
+                            let (left, top) = (start - 0.5, y - size - 0.1);
+                            let (width, height) = (width * scale + 1., size + 0.6);
+                            for (x, y, dx, dy) in [
+                                (left, top, width, 0.),
+                                (left, top + height, width, 0.),
+                                (left, top, 0., height),
+                                (left + width, top, 0., height),
+                            ] {
+                                self.line(x, y, dx, dy, 0.13);
+                            }
+                        }
+                        role = self.inline(start, y, &line, size * scale, role);
                         y += step;
                     }
                 }
-                "dynamics" if dynamic_width.is_some() => {
-                    let mut a = x - w / 2.;
-                    for (code, advance) in s.chars().filter_map(dynamic_glyph) {
-                        self.glyph(a, y, code, 0.9, "");
-                        a += advance;
-                    }
+                "dynamics" => {
+                    self.inline(x - w / 2., y, s, 1.62, "");
                 }
-                _ => self.label(x, y, s, 1.7),
+                // A delayed ornament stands between two notes.
+                _ => self.label(x, y, s, 2.5),
             }
             sky.include(&self.items[start..]);
         }
-        spans.extend(open.values().cloned().map(|line| (line, right)));
-        for ((s, below, x), end) in spans {
-            if end <= x {
+        let open = open.values().cloned();
+        spans.extend(open.map(|(x, m)| (x, m, right, LineEnd::default())));
+        // Set pedal marks on one baseline below everything else.
+        spans.sort_by_key(|s| s.1.kind == "pedal");
+        let pedals = || spans.iter().filter(|s| s.1.kind == "pedal");
+        let first = pedals().map(|s| s.0).fold(right, f32::min);
+        let last = pedals().map(|s| s.2).fold(left, f32::max);
+        let mut pedal_y = None;
+        for (mut x, m, mut end, stop) in spans {
+            let (kind, text, below, line) = (m.kind, m.text, m.below, m.line);
+            let wedge = kind == "wedge";
+            if end <= x && (wedge || text.is_empty()) {
                 continue;
             }
-            let y = sky.edge(x, end, below) + if below { 1.45 } else { -1.45 };
+            let size = 1.9;
+            let width = runs(&text, size, |_, _| {});
+            let scale = ((right - left) / width).min(1.);
+            if !wedge {
+                x = x.min(right - width * scale).max(left);
+            }
+            let pedal = kind == "pedal";
+            let (a, b) = if pedal { (first, last) } else { (x, end) };
+            let y = sky.edge(a, b.max(x + width), below) + if below { 1.2 } else { -1.2 };
+            let y = if pedal { *pedal_y.get_or_insert(y) } else { y };
             let start = self.items.len();
-            if s == "crescendo" || s == "diminuendo" {
+            if wedge {
+                let grows = text == "crescendo";
+                // A circle at the point fades from or to nothing.
+                if line.hook || !grows && stop.hook {
+                    let at = if grows { x } else { end - 0.6 };
+                    self.glyph(at, y + 0.3, 0xe614, 0.6 / font::glyph(0xe614).0, "");
+                    if grows { x += 0.6 } else { end = at }
+                }
                 for h in [-0.55, 0.55] {
-                    let a = if s == "crescendo" { 0. } else { h };
+                    let a = if grows { 0. } else { h };
                     self.line(x, y + a, end - x, h - 2. * a, 0.13);
                 }
             } else {
-                self.label(x + 1.6, y + 0.5, &s, 1.4);
-                let mut a = x + 3.6;
-                while a < end {
-                    self.line(a, y, (end - a).min(0.9), 0., 0.12);
-                    a += 1.5;
+                self.inline(x, y + 0.5, &text, size * scale, "");
+                let a = x + if width > 0. { width * scale + 0.5 } else { 0. };
+                let tick = if below { -0.7 } else { 0.7 };
+                if line.hook && width == 0. {
+                    self.line(a, y, 0., tick, 0.12);
                 }
-                self.line(end, y, 0., if below { -0.7 } else { 0.7 }, 0.12);
+                if stop.hook && end > a {
+                    self.line(end, y, 0., tick, 0.12);
+                }
+                if stop.star {
+                    self.inline(end - 1.6, y + 0.5, "\u{e655}", size, "");
+                }
+                if let Some(stroke) = line.stroke
+                    && end > a
+                {
+                    self.rule(a, y, end - a, 0., 0.12, stroke);
+                }
             }
             sky.include(&self.items[start..]);
         }

@@ -159,16 +159,19 @@ fn large_print_styles_stay_inside_the_score() {
 }
 
 #[test]
-fn excerpt_starts_a_line_at_each_key_change() {
+fn excerpt_starts_a_line_at_a_key_change_only_when_numbers_change() {
     let music = part(&format!(
         "<measure>{NOTE}</measure><measure>{NOTE}</measure>
         <measure><attributes><key><fifths>2</fifths></key></attributes>{NOTE}</measure>"
     ));
-    let page = music.excerpt(80., usize::MAX);
-    assert_eq!(
-        page.bars.iter().map(|b| b.system).collect::<Vec<_>>(),
-        [0, 0, 1]
-    );
+    for (mode, systems) in [(Standard, [0, 0, 0]), (Jianpu, [0, 0, 1])] {
+        let options = LayoutOptions {
+            mode,
+            ..Default::default()
+        };
+        let page = music.excerpt_with(80., usize::MAX, &options);
+        assert!(page.bars.iter().map(|b| b.system).eq(systems));
+    }
 }
 
 #[test]

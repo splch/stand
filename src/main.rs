@@ -1,5 +1,5 @@
 use stand_engraver::{LayoutOptions, NotationMode::*, Score, Wind};
-use std::{env, fs, path::PathBuf};
+use std::{env, fs, io::Read, path::PathBuf};
 
 fn main() -> Result<(), String> {
     let mut args = env::args_os().skip(1).peekable();
@@ -11,6 +11,7 @@ fn main() -> Result<(), String> {
             "--strict" => strict = true,
             "--colors" => options.colors = true,
             "--names" => options.names = true,
+            "--breaks" => options.breaks = true,
             "--harmonica-c" => options.wind = Some(Wind::HarmonicaC),
             "--whistle-d" => options.wind = Some(Wind::WhistleD),
             "--recorder-c" => options.wind = Some(Wind::RecorderC),
@@ -40,17 +41,18 @@ fn main() -> Result<(), String> {
             .ok_or("usage: stand-engraver [options] score.musicxml [output-directory]")?,
     );
     let mut excerpt = None;
-    let xml = if source.as_os_str() == "--excerpt" {
+    let bytes = if source.as_os_str() == "--excerpt" {
         let usage =
             "usage: stand-engraver [options] --excerpt width bars-per-line < score.musicxml";
         let mut number = || args.next().and_then(|v| v.into_string().ok()).ok_or(usage);
         let width = number()?.parse().map_err(|_| usage)?;
         excerpt = Some((width, number()?.parse().map_err(|_| usage)?));
-        std::io::read_to_string(std::io::stdin())
+        std::io::stdin().lock().bytes().collect()
     } else {
-        fs::read_to_string(source)
+        fs::read(source)
     }
     .map_err(|e| e.to_string())?;
+    let xml = stand_engraver::decode(bytes)?;
     let parse = if strict {
         Score::parse_strict
     } else {

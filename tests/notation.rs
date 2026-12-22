@@ -116,7 +116,7 @@ fn beam_between_staves_and_cross_system_wedge() {
     assert_eq!(
         p.items
             .iter()
-            .filter(|i| matches!(i.shape, Shape::Line { dy, weight: 0.13, .. } if dy != 0.))
+            .filter(|i| matches!(i.shape, Shape::Line { dx, dy, .. } if dx * dy != 0.))
             .count(),
         4
     );
@@ -159,7 +159,7 @@ fn hidden_chord_head_supplies_the_note_value() {
     let p = bar(&format!("{lead}{head}"));
     assert_eq!(glyphs(&p, 0xe0a3).count(), 1);
     let orphan = format!("<score-partwise><part><measure>{head}</measure></part></score-partwise>");
-    assert!(Score::parse(&orphan).is_err());
+    assert!(Score::parse_strict(&orphan).is_err());
 }
 
 #[test]
@@ -305,4 +305,17 @@ fn a_numbered_slur_can_end_in_another_voice() {
         assert!((top..=bottom).contains(&arcs.next().unwrap().y));
     }
     assert!(arcs.next().is_none());
+}
+
+#[test]
+fn a_chord_prints_each_articulation_once() {
+    let marks = "<notations><articulations><staccato/></articulations></notations>";
+    for (first, second) in [(marks, ""), ("", marks), (marks, marks)] {
+        let p = bar(&format!(
+            "{}{}",
+            note("quarter", first),
+            note("quarter", second).replacen("<note>", "<note><chord/>", 1)
+        ));
+        assert_eq!(glyphs(&p, 0xe4a2).count(), 1);
+    }
 }

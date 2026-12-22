@@ -1,3 +1,5 @@
+mod common;
+use common::glyphs;
 use stand_engraver::{Score, repair_xml};
 
 #[test]
@@ -62,19 +64,23 @@ fn infers_two_staves_only_when_the_count_is_missing() {
     let score = Score::parse(xml).unwrap();
     assert!(!score.warnings.is_empty());
     assert_eq!(score.excerpt(64., 1).staves, 2);
-    assert!(Score::parse(&xml.replace("<attributes>", "<attributes><staves>1</staves>")).is_err());
+    let one = xml.replace("<attributes>", "<attributes><staves>1</staves>");
+    assert_eq!(Score::parse(&one).unwrap().excerpt(64., 1).staves, 1);
 }
 
 #[test]
-fn limits_octave_recovery_to_one_octave_beyond_each_end() {
-    for octave in [-2, -1, 10, 11] {
+fn an_impossible_octave_costs_one_note() {
+    for octave in [-2, -1, 10, 99] {
         let xml = format!(
             "<score-partwise><part><measure><note>
             <pitch><step>C</step><octave>{octave}</octave></pitch><duration>1</duration>
         </note></measure></part></score-partwise>"
         );
         assert!(Score::parse_strict(&xml).is_err());
-        assert_eq!(Score::parse(&xml).is_ok(), matches!(octave, -1 | 10));
+        let score = Score::parse(&xml).unwrap();
+        assert_eq!(score.warnings.len(), 1);
+        let heads = glyphs(&score.excerpt(64., 1), 0xe0a4).count();
+        assert_eq!(heads, usize::from(matches!(octave, -1 | 10)));
     }
 }
 

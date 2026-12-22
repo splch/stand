@@ -36,6 +36,8 @@ pub struct LayoutOptions {
     /// Print pitch names below each pitched staff.
     pub names: bool,
     pub wind: Option<Wind>,
+    /// Keep the file's line and page breaks, splitting only lines that don't fit.
+    pub breaks: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -149,11 +151,24 @@ impl Staff {
     }
 }
 
-fn accidental_text(a: i8) -> &'static str {
+pub(super) fn accidental_text(a: i8) -> &'static str {
     ["𝄫", "♭↓", "♭", "↓", "", "↑", "♯", "♯↑", "𝄪"]
         .get((a + 4) as usize)
         .copied()
         .unwrap_or("?")
+}
+
+// One color for each letter from C to B.
+const LETTERS: [u32; 7] = [
+    0xcb2727, 0xd96000, 0xac8400, 0x348641, 0x087c92, 0x454dba, 0x912884,
+];
+
+// From the middle of a stack of digits to the edge of its widest.
+pub(super) fn half_width(n: &Note, s: Staff) -> f32 {
+    let pitches = n.heads.iter().filter_map(|h| h.pitch);
+    pitches
+        .map(|p| spacing::text_width(&s.degree(p.step, p.alter, false), 2.) / 2.)
+        .fold(0.6, f32::max)
 }
 
 // Show complete extra beats as dashes, and fractional beats as dots.
@@ -168,7 +183,7 @@ pub(super) fn extensions(n: &Note) -> (usize, usize) {
 
 impl Page {
     pub(super) fn digits(&mut self, n: &Note, x: f32, s: Staff, carry: &mut layout::Carry) {
-        let mut y = 2.;
+        let (mut y, edge) = (2., half_width(n, s));
         if n.heads.is_empty() {
             let (text, id) = ("0".into(), n.id.clone());
             self.put(x, y, Shape::Digit { text, id });
@@ -179,36 +194,34 @@ impl Page {
             let (text, id) = (s.degree(p.step, p.alter, false), h.id.clone());
             self.put(x, y, Shape::Digit { text, id });
             for k in 0..octave.unsigned_abs() {
-                let offset = 1.2 + f32::from(k) * 0.5;
+                let offset = 1.5 + f32::from(k) * 0.84;
                 let y = if octave > 0 {
                     y - offset
                 } else {
-                    y + offset + f32::from((n.value - 2).max(0)) * 0.4
+                    y + offset + f32::from((n.value - 2).max(0)) * 0.6
                 };
                 self.put(x, y, Shape::Dot);
             }
-            let key = Curve::Tie(n.voice, p.position(), h.tie_number);
-            let top = y - 1.25 - f32::from(octave.max(0)) * 0.5;
-            if h.tie.1
-                && let Some((start, from, rise)) = carry.arcs.remove(&key)
+            let top = y - 1.4 - f32::from(octave.max(0)) * 0.84;
+            if let Some(tie) = h.tie.1
+                && let Some((start, from, rise)) = carry.close(tie, x, top)
             {
                 self.arc(start, from, x, top, rise);
             }
-            if h.tie.0 {
-                carry.arcs.insert(key, (x, top, -0.9));
+            if let Some(tie) = h.tie.0 {
+                carry.open(tie, x, top, -0.9);
             }
-            y -= 2.8 + f32::from(octave.unsigned_abs()) * 0.5;
+            y -= 3.1 + f32::from(octave.unsigned_abs()) * 0.84;
         }
         for k in 0..(n.value - 2).max(0) {
-            self.line(x - 0.7, 3. + f32::from(k) * 0.4, 1.4, 0., 0.13);
+            self.line(x - 0.7, 3.25 + f32::from(k) * 0.6, 1.4, 0., 0.13);
         }
-        self.label(x, y.min(-0.8) + 1., &n.tuplet, 1.3);
         let (dashes, dots) = extensions(n);
         for k in 0..dots {
-            self.put(x + 1. + k as f32 * 0.55, 2., Shape::Dot);
+            self.put(x + edge + 0.71 + k as f32 * 0.55, 2., Shape::Dot);
         }
         for k in 0..dashes {
-            let x = x + 1.2 + k as f32 * 1.6 + dots as f32 * 0.55;
+            let x = x + edge + 0.78 + k as f32 * 1.6 + dots as f32 * 0.55;
             self.line(x, 2., 1., 0., 0.13);
         }
     }
@@ -217,15 +230,12 @@ impl Page {
 impl Score {
     /// Like [`Score::layout`], with a choice of notation and reading aids.
     pub fn layout_with(&self, width: f32, height: f32, options: &LayoutOptions) -> Vec<Page> {
-        self.view(options)
-            .pages(width, height, None, options.large_print)
+        self.view(options).pages(width, height, None, options)
     }
     /// Like [`Score::excerpt`], with a choice of notation and reading aids.
     pub fn excerpt_with(&self, width: f32, bars_per_line: usize, options: &LayoutOptions) -> Page {
         let limit = Some(bars_per_line.max(1));
-        let mut pages = self
-            .view(options)
-            .pages(width, f32::MAX, limit, options.large_print);
+        let mut pages = self.view(options).pages(width, f32::MAX, limit, options);
         let mut p = pages.remove(0);
         p.height = p.systems.last().unwrap().1 + 0.6;
         p
@@ -236,20 +246,15 @@ impl Score {
         if opt.mode == Standard && !opt.names && !opt.colors && opt.wind.is_none() {
             return Cow::Borrowed(self);
         }
-        if matches!(opt.mode, ChordChart | Nashville) {
-            return Cow::Owned(Self {
-                warnings: self.warnings.clone(),
-                title: self.title.clone(),
-                composer: self.composer.clone(),
-                figure_height: self.figure_height,
-                tuning: self.tuning.clone(),
-                frames: vec![],
-                names: vec![String::new()],
-                short: vec![String::new()],
-                bars: self.bars.iter().map(|b| b.chart(opt.mode)).collect(),
-            });
-        }
         let mut score = self.clone();
+        if matches!(opt.mode, ChordChart | Nashville) {
+            score.frames.clear();
+            score.groups.clear();
+            score.names = vec![String::new()];
+            score.short = vec![String::new()];
+            score.bars.iter_mut().for_each(|b| b.chart(opt.mode));
+            return Cow::Owned(score);
+        }
         if opt.mode == Jianpu {
             let mut voices = vec![Vec::new(); score.names.len()];
             for b in &mut score.bars {
@@ -261,9 +266,19 @@ impl Score {
                     if ids.len() <= opt.jianpu_voice && !ids.contains(&n.voice) {
                         ids.push(n.voice);
                     }
-                    n.dx *= 1.8;
+                    n.dx *= 1.5; // Two digits with accidentals fit side by side.
                     ids.get(opt.jianpu_voice) == Some(&n.voice)
                 });
+            }
+            // Drop ties that end in a hidden voice.
+            let notes = score.bars.iter().flat_map(|b| &b.notes);
+            let ends: BTreeSet<_> = notes
+                .flat_map(|n| &n.heads)
+                .filter_map(|h| h.tie.1)
+                .collect();
+            let notes = score.bars.iter_mut().flat_map(|b| &mut b.notes);
+            for h in notes.flat_map(|n| &mut n.heads) {
+                h.tie.0 = h.tie.0.filter(|tie| ends.contains(tie));
             }
         }
         for b in &mut score.bars {
@@ -274,45 +289,31 @@ impl Score {
 }
 
 impl Bar {
-    // Keep source measure IDs and timing, but don't copy notes into a chart.
-    fn chart(&self, mode: NotationMode) -> Self {
-        let mut marks = vec![];
+    // Keep the first staff, the chord symbols and the labels.
+    fn chart(&mut self, mode: NotationMode) {
+        self.notes.clear();
+        self.clefs.clear();
         let mut seen = BTreeSet::new();
-        for m in &self.marks {
+        self.marks.retain_mut(|m| {
+            m.staff = 0;
+            if m.kind == "line" && !matches!(m.text.as_str(), "" | "stop") {
+                m.kind = "words".into();
+            }
+            if mode == NotationMode::Nashville
+                && let Some(text) = m.nashville.take()
+            {
+                m.text = text;
+            }
             let kinds = ["harmony", "implied", "rehearsal", "words", "segno", "coda"];
-            if !kinds.contains(&m.kind.as_str()) {
-                continue;
-            }
-            let text = match mode {
-                NotationMode::Nashville => m.nashville.as_ref().unwrap_or(&m.text),
-                _ => &m.text,
-            };
-            if seen.insert((m.time, &m.kind, text)) {
-                marks.push(Mark::new(0, m.time, &m.kind, text.clone(), m.below));
-            }
-        }
-        marks.sort_by_key(|m| m.time);
-        let mut meters = self.meters.clone();
-        meters.retain(|(staff, _)| *staff == 0);
-        Self {
-            ids: self.ids.clone(),
-            meters,
-            repeat: self.repeat,
-            end: self.end.clone(),
-            ending: self.ending.clone(),
-            stop_ending: self.stop_ending,
-            rests: self.rests,
-            duration: self.duration,
-            marks,
-            staves: vec![Staff {
-                strings: 0,
-                lines: 5,
-                mode,
-                ..self.staves[0]
-            }],
-            styles: vec![(0, false)],
-            ..Self::default()
-        }
+            kinds.contains(&m.kind.as_str())
+                && seen.insert((m.time, m.kind.clone(), m.text.clone()))
+        });
+        self.marks.sort_by_key(|m| m.time);
+        self.meters.retain(|(staff, _)| *staff == 0);
+        self.styles = vec![(0, false)];
+        self.staves.truncate(1);
+        let s = &mut self.staves[0];
+        (s.strings, s.lines, s.mode) = (0, 5, mode);
     }
 
     fn apply_view(&mut self, opt: &LayoutOptions) {
@@ -343,7 +344,9 @@ impl Bar {
                     Mensural => h.symbol = Some(if n.value < 2 { 0xe93c } else { 0xe93d }),
                     _ => {}
                 }
-                h.color = opt.colors.then_some(p.step as u8);
+                if opt.colors {
+                    h.color = Some(LETTERS[p.step]);
+                }
                 let mut add = |kind: &str, text| {
                     let mut mark = Mark::new(n.staff, n.time, kind, text, true);
                     mark.dx = n.dx;
@@ -361,6 +364,7 @@ impl Bar {
             s.mode = opt.mode;
             if opt.mode == Jianpu {
                 s.grand = false;
+                s.size = 1.;
             }
             if opt.mode == Chant {
                 s.lines = 4;

@@ -74,9 +74,10 @@ fn reflow_keeps_written_bars_chords_and_ties() {
 }
 
 #[test]
-fn rejects_invalid_staff() {
+fn moves_a_note_from_a_missing_staff() {
     let xml = "<score-partwise><part><measure>
         <note><staff>0</staff><rest/></note>
     </measure></part></score-partwise>";
-    assert!(Score::parse(xml).is_err());
+    assert!(Score::parse_strict(xml).is_err());
+    assert_eq!(Score::parse(xml).unwrap().warnings.len(), 1);
 }
