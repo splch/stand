@@ -862,3 +862,92 @@ fn a_repeated_tempo_mark_prints_once() {
         1
     );
 }
+
+const COMMON: &str =
+    "<attributes><time><beats>4</beats><beat-type>4</beat-type></time>STYLE</attributes>";
+
+#[test]
+fn signs_for_whole_bars_clear_the_meter_and_repeats() {
+    let rest = r#"<note><rest measure="yes"/><duration>4</duration></note>"#;
+    let end = r#"<barline location="right"><repeat direction="backward"/></barline>"#;
+    let page = |style: &str| {
+        let style = COMMON.replace("STYLE", &format!("<measure-style>{style}</measure-style>"));
+        let first = format!(r#"<barline><repeat direction="forward"/></barline>{style}{rest}"#);
+        part(&measures(&[&first, &format!("{rest}{end}")]))
+            .layout(100., 140.)
+            .remove(0)
+    };
+    // Dots of the two repeat signs, which stand inside the meter and the last barline.
+    let dots = |p: &Page| {
+        let dots = p.items.iter().filter(|i| matches!(i.shape, Shape::Dot));
+        let xs: Vec<_> = dots.map(|i| i.x).collect();
+        (xs[0], xs[xs.len() - 1])
+    };
+    let p = page("<multiple-rest>2</multiple-rest>");
+    let (bar, run, ..) = strokes(&p).find(|s| s.3 > 0.9 && s.1 > 1.).unwrap();
+    assert!(run >= 4. && bar.x > dots(&p).0 && bar.x + run < dots(&p).1);
+    for (length, code) in [(1, 0xe500), (2, 0xe501)] {
+        let p = page(&format!(
+            r#"<measure-repeat type="start">{length}</measure-repeat>"#
+        ));
+        for [left, _, right, _] in glyphs(&p, code).map(Item::bounds) {
+            assert!(left > dots(&p).0 && right < dots(&p).1);
+        }
+    }
+}
+
+#[test]
+fn octave_lines_stop_at_their_last_note() {
+    let c = note("C5", 1, "");
+    let shift = |ty| direction(&format!(r#"<octave-shift type="{ty}"/>"#));
+    let first = format!("{}{c}{c}{}{c}{c}", shift("down"), shift("stop"));
+    let p = bars(&[&first]);
+    let heads: Vec<_> = glyphs(&p, 0xe0a4).map(Item::bounds).collect();
+    let hook = strokes(&p).find(|s| s.1 == 0. && s.0.y < heads[0][1] && s.2 < 1.);
+    let x = hook.unwrap().0.x;
+    assert!((x - heads[1][2]).abs() < 0.01, "{x} {heads:?}");
+    // A stop at the start of a line has nothing left to cover.
+    let p = bars(&[&(shift("down") + &c), &(shift("stop") + &c)]);
+    assert_eq!(p.svg().matches("8va").count(), 1);
+}
+
+#[test]
+fn dashes_follow_words_in_a_direction_of_their_own() {
+    let words = direction("<words>cresc.</words>");
+    let dashes = |ty| direction(&format!(r#"<dashes type="{ty}"/>"#));
+    let c = note("C5", 4, "");
+    let p = bars(&[&format!("{words}{}{c}{}", dashes("start"), dashes("stop"))]);
+    let word = find(&p, "cresc.").bounds();
+    let dash = strokes(&p).filter(|s| s.0.y < p.bars[0].y);
+    let ys: Vec<_> = dash.map(|s| (s.0.x, s.0.y)).collect();
+    assert!(ys.len() > 2);
+    assert!(
+        ys.iter()
+            .all(|d| d.0 > word[2] && d.1 > word[1] && d.1 < word[3])
+    );
+}
+
+#[test]
+fn tremolo_strokes_clear_heads_flags_and_meters() {
+    let tremolo = |n| {
+        format!(
+            r#"<notations><ornaments><tremolo type="single">{n}</tremolo></ornaments></notations>"#
+        )
+    };
+    for pitch in ["F4", "D5"] {
+        for value in ["whole", "quarter", "eighth", "16th"] {
+            for n in 1..=4 {
+                let body = note(pitch, 1, &tremolo(n)).replace("quarter", value);
+                let p = bars(&[&(COMMON.replace("STYLE", "") + &body)]);
+                let slants: Vec<_> = strokes(&p).filter(|s| s.1 > 1. && s.2 < -0.1).collect();
+                assert_eq!(slants.len(), n);
+                let signs = [0xe0a2, 0xe0a4, 0xe084, 0xe240, 0xe241, 0xe242, 0xe243];
+                for [l, t, r, b] in signs.iter().flat_map(|&c| glyphs(&p, c)).map(Item::bounds) {
+                    for [x, y, u, v] in slants.iter().map(|s| s.0.bounds()) {
+                        assert!(x >= r || u <= l || y >= b || v <= t, "{pitch} {value} {n}");
+                    }
+                }
+            }
+        }
+    }
+}

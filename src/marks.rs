@@ -355,8 +355,19 @@ pub fn read(n: Node, b: &mut Bar, staff: usize, time: u32, frames: &mut Vec<(Str
                 line.stroke = Some(musicxml::stroke(e, usual));
                 line.hook = !matches!(e.attribute("line-end"), None | Some("none"));
                 kind = "line";
-                // A line starts with the words before it.
-                let words = plain(&std::mem::take(&mut words)).replace('\n', " ");
+                // A line starts with the words before it, which may be a direction of their own.
+                let mut words = plain(&std::mem::take(&mut words));
+                let own = |m: &mut Mark| {
+                    (&*m.kind, m.staff, m.time, m.below) == ("words", staff, time, below)
+                };
+                if words.is_empty()
+                    && ty == "start"
+                    && line.number < 128
+                    && let Some(m) = b.marks.pop_if(own)
+                {
+                    words = m.text;
+                }
+                let words = words.replace('\n', " ");
                 if ty == "stop" { ty.into() } else { words }
             }
             "wedge" | "pedal" if ty == "continue" => continue,
@@ -619,7 +630,7 @@ impl Page {
         for (mut x, m, mut end, stop) in spans {
             let (kind, text, below, line) = (m.kind, m.text, m.below, m.line);
             let wedge = kind == "wedge";
-            if end <= x && (wedge || text.is_empty()) {
+            if end <= x && (wedge || kind == "octave-shift" || text.is_empty()) {
                 continue;
             }
             let (pedal, size) = (kind == "pedal", 1.67);

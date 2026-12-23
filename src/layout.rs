@@ -279,6 +279,13 @@ impl Page {
             self.put(x, y, Shape::Dot);
         }
     }
+    fn tremolo(&mut self, x: f32, middle: f32, count: u8) {
+        for k in 0..count {
+            let y = middle + (k as f32 - (count - 1) as f32 / 2.) * STROKE_STEP;
+            let (y, tilt) = (y + STROKE_TILT / 2., -STROKE_TILT);
+            self.line(x - 0.8, y, 1.6, tilt, STROKE_WEIGHT);
+        }
+    }
     // Set a pair of brackets around ink between two edges.
     fn enclose(&mut self, left: f32, right: f32, y: f32, code: u16, scale: f32) {
         let gap = spacing::ENCLOSURE_GAP * scale;
@@ -1001,8 +1008,9 @@ impl Page {
                 self.barline(m.left + b.repeat_x(), y, "start", height, true);
             }
             self.barline(m.right, y, &b.end, height, true);
+            let (from, to) = (m.left + b.opening(), m.right - b.closing());
             let sign = match b.styles[j].0 {
-                1 => Some((0xe500, (m.left + m.right) / 2.)),
+                1 => Some((0xe500, (from + to) / 2.)),
                 2 => Some((0xe501, m.right)),
                 _ => None,
             };
@@ -1012,8 +1020,8 @@ impl Page {
                 self.glyph(x, s.height() / 2., code, 1., "");
             }
             if b.rests > 1 {
-                let x = m.left + b.meter_width() + 0.7;
-                let w = m.right - x - 0.7;
+                let x = from + spacing::REST_INSET;
+                let w = to - x - spacing::REST_INSET;
                 self.line(x, s.height() / 2., w, 0., 0.95);
                 for e in [x, x + w] {
                     self.line(e, s.height() / 2. - 1., 0., 2., 0.14);
@@ -1029,7 +1037,13 @@ impl Page {
                     if s.chart() && matches!(mark.kind.as_str(), "harmony" | "implied") {
                         self.caption(m.at(mark.time), 2.75, &mark.text, 2.33, "harm");
                     } else {
-                        directions.push((m.at(mark.time) + mark.dx, mark));
+                        let ends = mark.kind == "octave-shift" && mark.text == "stop";
+                        let x = if ends {
+                            last_head(&row[..=i], j, mark.time)
+                        } else {
+                            m.at(mark.time) + mark.dx
+                        };
+                        directions.push((x, mark));
                     }
                 }
             }
@@ -1260,6 +1274,29 @@ impl Page {
 }
 
 type Beamed<'a> = (&'a Measure<'a>, &'a Note);
+
+// Tremolo strokes stay as far from other ink as from one another.
+const STROKE_STEP: f32 = 0.74;
+const STROKE_TILT: f32 = 0.54;
+const STROKE_WEIGHT: f32 = 0.4;
+const STROKE_WHITE: f32 = STROKE_STEP - STROKE_WEIGHT;
+fn stroke_pile(count: u8) -> f32 {
+    (count - 1) as f32 * STROKE_STEP + STROKE_TILT + STROKE_WEIGHT
+}
+
+// The right edge of the last notes before a time in the last bar.
+fn last_head(row: &[Measure], staff: usize, time: u32) -> f32 {
+    let mut limit = time;
+    for m in row.iter().rev() {
+        let notes = m.bar.notes.iter();
+        let before = notes.filter(|n| n.staff == staff && n.time < limit && !n.heads.is_empty());
+        if let Some(n) = before.max_by_key(|n| n.time) {
+            return m.x(n) + font::glyph(spacing::head(n.value)).0 / 2.;
+        }
+        limit = u32::MAX;
+    }
+    f32::MIN
+}
 
 // Visit notes in score order with their beam groups. Grace notes have their own.
 // A beam can pass over rests, across barlines and into another voice.
@@ -1510,7 +1547,25 @@ impl Page {
             let depth = group.iter().map(|a| a.1.value).max().unwrap();
             let grouped = group.len() > 1;
             let levels = if grouped { (depth - 4).max(0) } else { 0 };
-            let length = (3.44 + levels as f32 * 0.88) * scale;
+            let mut length = (3.44 + levels as f32 * 0.88) * scale;
+            // Tremolo strokes need room between the heads and the beams.
+            let hung = |value: i8| match value - 3 {
+                more @ 0.. if grouped => (font::BEAM + more as f32 * 0.88) * scale + STROKE_WHITE,
+                0.. => {
+                    let [_, top, _, bottom] = font::glyph(n.flag(up)).2;
+                    top.abs().max(bottom.abs()) * scale + STROKE_WHITE
+                }
+                _ => 0.,
+            };
+            let most = group.iter().map(|a| a.1.strokes()).max().unwrap();
+            if most > 0 {
+                length = length.max(
+                    0.5 + STROKE_WHITE
+                        + stroke_pile(most)
+                        + hung(depth)
+                        + (slope * span / 2.).abs(),
+                );
+            }
             let ends = group.iter().flat_map(|a| &a.1.heads).map(|h| h.y);
             let edge = ends.reduce(if up { f32::min } else { f32::max }).unwrap();
             let mut tip = edge + dir * length;
@@ -1521,10 +1576,12 @@ impl Page {
             tip += slope * (x - start - span / 2.);
             stem_tip = Some(tip);
             self.line(sx, sy, 0., tip - sy, font::STEM * scale);
-            for k in (0..n.tremolo).filter(|_| n.tremolo_start.is_none()) {
-                let y = (tip + if up { top } else { bottom }) / 2.
-                    + (k as f32 - (n.tremolo - 1) as f32 / 2.) * 0.74;
-                self.line(sx - 0.8, y + 0.27, 1.6, -0.54, 0.4);
+            let count = n.strokes();
+            if count > 0 {
+                let head = if up { top } else { bottom } + dir * 0.5;
+                let middle = (dir * (tip - head) - hung(n.value)) / 2.;
+                let middle = head + dir * middle.max(STROKE_WHITE + stroke_pile(count) / 2.);
+                self.tremolo(sx, middle, count);
             }
             over = over.min(tip - 0.74);
             if !grouped && n.value >= 3 {
@@ -1546,6 +1603,14 @@ impl Page {
             if n.grace_slash {
                 self.line(sx - 0.71, tip - dir * 1.6, 1.54, -0.85, 0.156);
             }
+        }
+        // Without a stem, tremolo strokes stand beyond the head.
+        let count = n.strokes();
+        if count > 0 && !n.has_stem() && !n.heads.is_empty() {
+            let head = if up { top - 0.5 } else { bottom + 0.5 };
+            let middle = head + dir * (STROKE_WHITE + stroke_pile(count) / 2.);
+            self.tremolo(x, middle, count);
+            over = over.min(middle - stroke_pile(count) / 2. - 0.24);
         }
         // Set a two-note tremolo between the stems, or between heads without stems.
         if let Some(start) = n.tremolo_start {

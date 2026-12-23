@@ -8,6 +8,7 @@ pub(super) const FIRST_DOT: f32 = 0.7;
 pub(super) const DOT_STEP: f32 = 0.93;
 pub(super) const ARPEGGIO: f32 = 1.;
 pub(super) const ENCLOSURE_GAP: f32 = 0.49;
+pub(super) const REST_INSET: f32 = 0.7;
 pub(super) const PAUSE_GAP: f32 = 0.51;
 
 pub(super) fn head(value: i8) -> u16 {
@@ -66,6 +67,13 @@ impl Note {
     }
     pub(super) fn has_stem(&self) -> bool {
         !self.stemless && self.value > 0 && !self.heads.is_empty()
+    }
+    // Tremolo strokes across its own stem.
+    pub(super) fn strokes(&self) -> u8 {
+        if self.tremolo_start.is_some() {
+            return 0;
+        }
+        self.tremolo
     }
     pub(super) fn flag(&self, up: bool) -> u16 {
         0xe240 + 2 * (self.value - 3) as u16 + u16::from(!up)
@@ -319,6 +327,16 @@ impl Bar {
                 let up = n.stem_up(staff.height());
                 *r = r.max(stem_x(up) - font::STEM / 2. + font::glyph(n.flag(up)).2[2] + 0.063);
             }
+            if n.strokes() > 0 && staff.strings == 0 {
+                let stem = if n.has_stem() {
+                    stem_x(n.stem_up(staff.height()))
+                } else {
+                    0.
+                };
+                let stem = n.dx + stem;
+                *l = l.max(0.8 + pad - stem);
+                *r = r.max(0.8 + pad + stem);
+            }
             if n.arpeggio.is_some() {
                 *l = l.max(n.left_extent() - n.dx + ARPEGGIO + 0.155);
             }
@@ -365,12 +383,7 @@ impl Bar {
                 cols.entry(t).or_default().2 = 2.8;
             }
         }
-        let signs = if self.repeat {
-            self.repeat_x() + 1.81
-        } else {
-            self.meter_width()
-        };
-        let mut min = 0.35 + signs;
+        let mut min = 0.35 + self.opening();
         if chart {
             cols.entry(0).or_default();
         }
@@ -405,11 +418,8 @@ impl Bar {
             };
         }
         min = edges.values().map(|e| e.1).fold(min, f32::max);
-        min += match self.end.as_str() {
-            "repeat" => 1.97,
-            double if double.contains('-') => 0.55,
-            _ => 0.046,
-        };
+        // Leave room for a sign that fills the bar.
+        min = min.max(self.opening() + self.sign(pad)) + self.closing();
         let staves = last.staves.iter().zip(&self.staves);
         let keys = staves.map(|(a, b)| a.new_key(*b, |_, _, _| {}));
         Spacing {
@@ -417,6 +427,36 @@ impl Bar {
             x: x.into_iter().collect(),
             min: min.max(2.36),
             spring: spring.max(0.54),
+        }
+    }
+    // The least room between the opening and closing signs for one that stands for whole bars.
+    fn sign(&self, pad: f32) -> f32 {
+        let widths = self.styles.iter().map(|s| match s.0 {
+            0 => 0.,
+            1 => font::glyph(0xe500).0 + 2. * pad,
+            // Two bars share the sign on their barline.
+            _ => font::glyph(0xe501).0 / 2. + pad,
+        });
+        // A multimeasure rest is at least twice as long as it is tall.
+        let rest = if self.rests > 1 {
+            4. + 2. * REST_INSET
+        } else {
+            0.
+        };
+        widths.fold(rest, f32::max)
+    }
+    pub fn opening(&self) -> f32 {
+        if self.repeat {
+            self.repeat_x() + 1.81
+        } else {
+            self.meter_width()
+        }
+    }
+    pub fn closing(&self) -> f32 {
+        match self.end.as_str() {
+            "repeat" => 1.97,
+            double if double.contains('-') => 0.55,
+            _ => 0.046,
         }
     }
     // An opening repeat stands clear of the time signature.

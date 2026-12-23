@@ -21,7 +21,7 @@ import alto
 TARGET = Path(__file__).with_name("src") / "font.rs"
 FAMILY = "Stand Alto"
 POSTSCRIPT_NAME = "StandAlto-Regular"
-VERSION = "1.005"
+VERSION = "1.006"
 
 
 def master():
@@ -56,8 +56,8 @@ def master():
         (0xE4A1, "articAccentBelow", "articAccentAbove", (1, 0, 0, 1, 0)),
         (0xE4C1, "fermataBelow", "fermataAbove", across),
         (0xE568, "ornamentTurnInverted", "ornamentTurn", across),
-        (0xE56A, "ornamentTurnUp", "ornamentTurn", (0, 1, 1, 0, 0)),
-        (0xE56B, "ornamentTurnUpS", "ornamentTurn", (0, 1, -1, 0, 0.4)),
+        (0xE56A, "ornamentTurnUp", "ornamentTurn", (0, 1, -1, 0, 0.4)),
+        (0xE56B, "ornamentTurnUpS", "ornamentTurn", (0, 1, 1, 0, 0)),
         (0xE5D5, "brassDoitMedium", "brassScoop", both),
         (0xE5D7, "brassFallLipShort", "brassScoop", turned),
         (0xE5E0, "brassPlop", "brassScoop", across),
