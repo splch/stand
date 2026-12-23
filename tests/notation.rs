@@ -628,6 +628,25 @@ fn hyphens_stand_between_syllables() {
     let ((first, _), (last, dx)) = (hyphens[0], hyphens[hyphens.len() - 1]);
     let (before, after) = (first - la[2], mb[0] - last - dx);
     assert!((before - after).abs() < 0.01);
+    // Whole words stand a word space apart.
+    let p = bars(&[&sung("single", "strength").repeat(20)]);
+    let words = texts(&p).into_iter().filter(|t| t.1 == "verse");
+    let words = Vec::from_iter(words.map(|t| (t.2.y, t.2.bounds())));
+    for w in words.windows(2).filter(|w| w[0].0 == w[1].0) {
+        assert!(w[1].1[0] - w[0].1[2] > 0.54);
+    }
+}
+
+#[test]
+fn a_meter_stands_clear_of_an_opening_repeat() {
+    let time = "<attributes><time><beats>6</beats><beat-type>8</beat-type></time></attributes>";
+    let repeat = r#"<barline location="left"><repeat direction="forward"/></barline>"#;
+    let p = bars(&[&format!("{repeat}{time}{}", note("C5", 1, ""))]);
+    let six = glyphs(&p, 0xe086).next().unwrap().bounds();
+    let mut strokes = strokes(&p)
+        .map(|s| s.0.bounds())
+        .filter(|b| b[3] - b[1] > 3.9);
+    assert!(strokes.all(|b| b[2] < six[0] || b[0] > six[2] + 0.1));
 }
 
 #[test]
@@ -846,7 +865,7 @@ fn an_accidental_tucks_over_a_note_far_below() {
         let sharp = "<accidental>sharp</accidental>";
         let (low, high) = (note(low, 1, ""), note("F5", 1, sharp));
         let bar = [&low, &high, &low, &high].map(String::as_str).concat();
-        let page = part(&measures(&vec![&bar[..]; 12]))
+        let page = part(&measures(&[&bar[..]; 12]))
             .layout(100., 140.)
             .remove(0);
         let sign = glyphs(&page, 0xe262).next().unwrap().bounds();
