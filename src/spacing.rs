@@ -291,6 +291,47 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
     Ok(())
 }
 
+impl Lyric {
+    // Room for the word on each side of its middle.
+    fn room(&self, size: f32, large: bool) -> (f32, f32) {
+        let half = text_width(&self.text, size, large) / 2. + 0.046;
+        (half, half + if self.hyphen { 0.85 } else { 0. })
+    }
+}
+
+/// Center each word on its note, or as near as its neighbors allow.
+pub fn words(row: &[(f32, &Lyric)], size: f32, large: bool, right: f32) -> Vec<f32> {
+    let mut rooms = Vec::from_iter(row.iter().map(|w| w.1.room(size, large)));
+    // Two voices may share a word.
+    let shared = |i: usize| row[i + 1].0 - row[i].0 < 0.01;
+    for i in (1..row.len()).filter(|i| shared(i - 1)) {
+        rooms[i] = (
+            rooms[i].0.max(rooms[i - 1].0),
+            rooms[i].1.max(rooms[i - 1].1),
+        );
+    }
+    let step = |i: usize| {
+        if shared(i) {
+            0.
+        } else {
+            rooms[i].1 + rooms[i + 1].0
+        }
+    };
+    let mut last = Vec::from_iter(row.iter().map(|w| w.0 + SLIDE));
+    if let Some((end, room)) = last.last_mut().zip(rooms.last()) {
+        *end = end.min(right - room.0);
+    }
+    for i in (1..row.len()).rev() {
+        last[i - 1] = last[i - 1].min(last[i] - step(i - 1));
+    }
+    let mut middles: Vec<f32> = vec![];
+    for (i, &(x, _)) in row.iter().enumerate() {
+        let from = i.checked_sub(1).map_or(f32::MIN, |k| middles[k] + step(k));
+        middles.push(x.min(last[i]).max(from).max(x - SLIDE));
+    }
+    middles
+}
+
 /// The room that augmentation dots take beside a notehead.
 pub fn dots(count: usize) -> f32 {
     match count {
@@ -299,6 +340,8 @@ pub fn dots(count: usize) -> f32 {
     }
 }
 
+// The most that a word may stand off the middle of its note.
+const SLIDE: f32 = 0.5;
 // From an accidental to the ink before it.
 const ACCIDENTAL_ROOM: f32 = 0.3;
 // The least step from beat to beat, across all staves.
@@ -485,10 +528,8 @@ impl Bar {
                 }
             }
             for lyric in &n.lyrics {
-                let w =
-                    text_width(&lyric.text, if large { 1.85 } else { 1.51 }, large) / 2. + 0.046;
-                let hyphen = if lyric.hyphen { 0.85 } else { 0. };
-                widen(n.time, (n.staff, "lyric", lyric.verse), w, w + hyphen);
+                let (l, r) = lyric.room(if large { 1.85 } else { 1.51 }, large);
+                widen(n.time, (n.staff, "lyric", lyric.verse), l, r);
             }
             if n.heads.is_empty() && signed.contains(&n.staff) {
                 for k in 64..=68 {
@@ -549,12 +590,14 @@ impl Bar {
                 .map_or((0, open), |&(i, right): &(usize, f32)| {
                     (i, x[i - 1].1.note + right)
                 });
-            let lack = edge + left - x[x.len() - 1].1.note;
+            let slide = if row.1 == "lyric" { SLIDE } else { 0. };
+            let lack = edge + left - slide - x[x.len() - 1].1.note;
             let share = lack.max(0.) / (x.len() - from).max(1) as f32;
             for ((_, col), k) in x[from..].iter_mut().zip(1..) {
                 col.note += share * k as f32;
             }
-            edges.insert(row, (x.len(), right));
+            let off = (edge + left - x[x.len() - 1].1.note).max(-slide);
+            edges.insert(row, (x.len(), right + off));
         }
         let edge = x.last().map_or(start, |c| c.1.note + step);
         let edge = edges

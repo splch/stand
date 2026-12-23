@@ -821,6 +821,43 @@ fn a_tall_brace_stays_off_the_staves() {
 }
 
 #[test]
+fn words_leave_the_middle_of_their_note_only_when_crowded() {
+    let sing = |word: &str| note("C5", 1, &format!("<lyric><text>{word}</text></lyric>"));
+    let page = |words: [&str; 4]| bars(&[&words.map(sing).concat()]);
+    let off = |page: &Page, word: &str| {
+        let [left, _, right, _] = find(page, word).bounds();
+        let heads = glyphs(page, 0xe0a4)
+            .map(|i| i.bounds())
+            .map(|b| (b[0] + b[2]) / 2.);
+        let middle = (left + right) / 2.;
+        heads.map(|x| (x - middle).abs()).fold(f32::MAX, f32::min)
+    };
+    let calm = page(["a", "b", "c", "d"]);
+    assert!(["a", "b", "c", "d"].iter().all(|w| off(&calm, w) < 0.01));
+    let crowded = page(["a", "strengths", "b", "c"]);
+    assert!(off(&crowded, "strengths") < 1.);
+    let ends = ["a", "strengths", "b", "c"].map(|w| find(&crowded, w).bounds());
+    assert!(ends.windows(2).all(|w| w[0][2] < w[1][0]));
+}
+
+#[test]
+fn an_accidental_tucks_over_a_note_far_below() {
+    let gap = |low: &str| {
+        let sharp = "<accidental>sharp</accidental>";
+        let (low, high) = (note(low, 1, ""), note("F5", 1, sharp));
+        let bar = [&low, &high, &low, &high].map(String::as_str).concat();
+        let page = part(&measures(&vec![&bar[..]; 12]))
+            .layout(100., 140.)
+            .remove(0);
+        let sign = glyphs(&page, 0xe262).next().unwrap().bounds();
+        let head = glyphs(&page, 0xe0a4).next().unwrap().bounds();
+        sign[0] - head[2]
+    };
+    assert!(gap("E5") > 0.1);
+    assert!(gap("C4") < gap("E5"));
+}
+
+#[test]
 fn a_stem_never_runs_through_another_voice() {
     let voice = |pitch: &str, stem: &str, dot: &str, voice: u8| {
         note(

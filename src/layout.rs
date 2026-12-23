@@ -1065,6 +1065,19 @@ impl Page {
             let (a, b) = (key(a[*i]), key(b[*k]));
             a.2.total_cmp(&b.2).then((a.0, a.1).cmp(&(b.0, b.1)))
         });
+        let mut verses = BTreeMap::<usize, Vec<(f32, &Lyric)>>::new();
+        for (m, n) in visits.iter().map(|(group, i)| group[*i]) {
+            for l in &n.lyrics {
+                verses.entry(l.verse).or_default().push((m.x(n), l));
+            }
+        }
+        // Words are told apart by where they are stored.
+        let mut middles = BTreeMap::new();
+        for row in verses.values_mut() {
+            row.sort_by(|a, b| a.0.total_cmp(&b.0));
+            let xs = spacing::words(row, size, large, right);
+            middles.extend(row.iter().map(|w| std::ptr::from_ref(w.1)).zip(xs));
+        }
         carry.notes = self.items.len();
         carry.signs.clear();
         for (group, i) in &visits {
@@ -1102,7 +1115,7 @@ impl Page {
                     if e.open
                         && let Some(l) = lyric.filter(|_| sung)
                     {
-                        e.to = x - half(l);
+                        e.to = middles[&std::ptr::from_ref(l)] - half(l);
                         e.open = false;
                     }
                 } else if e.voice == n.voice {
@@ -1114,6 +1127,7 @@ impl Page {
                 }
             }
             for l in &n.lyrics {
+                let x = middles[&std::ptr::from_ref(l)];
                 if l.hyphen || l.extend == Some(true) && !l.text.is_empty() {
                     let from = x + half(l) + if l.hyphen { 0. } else { 0.46 };
                     carry.extenders.push(Extender {
