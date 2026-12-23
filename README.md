@@ -2,7 +2,9 @@
 
 Stand turns partwise MusicXML into SVG sheet music, from the command line or as a Rust library that reports where each bar lands.
 
-![Sheet music rendered by Stand](https://github.com/user-attachments/assets/39aa24f8-d7cd-4c5f-9dc8-258ff435bbdc)
+![The opening of Schubert’s “Die Forelle” for voice and piano, with two verses of lyrics, rendered by Stand](reports/excerpt.svg)
+
+*Schubert, “Die Forelle”, from the [OpenScore Lieder Corpus](https://github.com/OpenScore/Lieder) (CC0).*
 
 ## Render a score
 
