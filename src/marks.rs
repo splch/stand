@@ -206,7 +206,7 @@ fn runs(s: &str, size: f32, large: bool, mut draw: impl FnMut(f32, Run)) -> f32 
             (Some(style), _) => (Run::Style(style), 0.),
             (_, Some(code)) => {
                 let dynamic = (0xe520..=0xe526).contains(&code);
-                let (scale, gap) = if dynamic { (0.5, 0.) } else { (0.56, 0.58) };
+                let (scale, gap) = if dynamic { (0.5, 0.) } else { (0.56, 0.61) };
                 let scale = size * scale;
                 (Run::Sign(code, scale), (font::glyph(code).0 + gap) * scale)
             }
@@ -653,18 +653,18 @@ impl Page {
         }
         // Set chord names on one baseline before stacking tempo and rehearsal marks.
         marks.sort_by_key(|(_, m)| !matches!(m.kind.as_str(), "harmony" | "implied" | "effect"));
-        let harmony_y = sky.edge(left, right, false) - 0.66;
+        let harmony_y = sky.edge(left, right, false) - 0.65;
         let mut spans = vec![];
         for (cx, m) in marks {
             let s = &m.text;
             let start = self.items.len();
             let w = match m.kind.as_str() {
-                "dynamics" => runs(s, 1.53, self.large_print, |_, _| {}),
+                "dynamics" => runs(s, 1.52, self.large_print, |_, _| {}),
                 _ => m.width(self.pick(1.75, 1.85), self.large_print).max(2.),
             };
             // Words begin at their beat. Other marks are centered on it.
             let words = matches!(m.kind.as_str(), "words" | "metronome");
-            let cx = if words { cx + w / 2. - 0.79 } else { cx };
+            let cx = if words { cx + w / 2. - 0.87 } else { cx };
             let x = cx.min(right - w / 2.).max(left + w / 2.);
             let below = match m.kind.as_str() {
                 "dynamics" if self.large_print => true,
@@ -673,18 +673,18 @@ impl Page {
             };
             let size: f32 = match m.kind.as_str() {
                 "fingering" => 1.52,
-                "effect" => 1.85,
-                "words" | "metronome" | "rehearsal" => self.pick(1.65, 1.85),
+                "effect" => 1.81,
+                "words" | "metronome" | "rehearsal" => self.pick(1.69, 1.85),
                 _ => 0.,
             };
             // Tall letters under the staff hang by their own height.
-            let drop = (size + 0.02).max(1.62);
+            let drop = (size + 0.02).max(1.64);
             let y = sky.edge(x - w / 2., x + w / 2., below) + if below { drop } else { -0.91 };
             match m.kind.as_str() {
                 "figures" => {
                     for (i, line) in s.lines().enumerate() {
-                        let y = y + i as f32 * self.pick(2.18, 2.9);
-                        self.caption(cx, y, line, 1.69, "figures");
+                        let y = y + i as f32 * self.pick(2.14, 2.9);
+                        self.caption(cx, y, line, 1.66, "figures");
                     }
                 }
                 "wind" => self.caption(cx, y, s, 1.38, "wind"),
@@ -708,8 +708,8 @@ impl Page {
                         open.insert(key, (cx, next));
                     }
                 }
-                "segno" => self.glyph(x - 1., y - 0.53, 0xe047, 0.91, ""),
-                "coda" => self.glyph(x - 1., y - 0.53, 0xe048, 0.91, ""),
+                "segno" => self.glyph(x - 1., y - 0.55, 0xe047, 1., ""),
+                "coda" => self.glyph(x - 1., y - 0.55, 0xe048, 1., ""),
                 // A ring in three parts, with a dot for each rank of reeds.
                 "accordion" => {
                     let y = y - 1.5;
@@ -744,7 +744,7 @@ impl Page {
                     let step = size * 0.9;
                     let boxed = m.kind == "rehearsal";
                     let rise = lines.len().saturating_sub(1) as f32 * step;
-                    let mut y = if boxed { y - 0.43 } else { y };
+                    let mut y = if boxed { y - 0.46 } else { y };
                     y += if below { size } else { -rise };
                     let mut role = "";
                     for line in lines {
@@ -755,7 +755,7 @@ impl Page {
                             .max(left);
                         if boxed {
                             let (left, top) = (start - 0.51, y - size - 0.092);
-                            let (width, height) = (width * scale + 1., size + 0.9);
+                            let (width, height) = (width * scale + 1., size + 0.91);
                             if m.round {
                                 let middle = (left + width / 2., top + height / 2.);
                                 let wide = (width * 0.6).max(height / 2.);
@@ -778,7 +778,7 @@ impl Page {
                     }
                 }
                 "dynamics" => {
-                    self.inline(x - w / 2., y, s, 1.53, "");
+                    self.inline(x - w / 2., y, s, 1.52, "");
                 }
                 // A delayed ornament stands between two notes.
                 _ => self.label(x, y, s, 2.5),
@@ -804,7 +804,7 @@ impl Page {
             if end <= x && (wedge || kind == "octave-shift" || text.is_empty()) {
                 continue;
             }
-            let (pedal, size) = (kind == "pedal", 1.42);
+            let (pedal, size) = (kind == "pedal", 1.43);
             let width = runs(&text, size, self.large_print, |_, _| {});
             let scale = ((right - left) / width).min(1.);
             if !wedge {
@@ -812,8 +812,8 @@ impl Page {
             }
             let (a, b) = if pedal { (first, last) } else { (x, end) };
             // Words hang below their line.
-            let drop = if text.is_empty() { 0.82 } else { 0.9 };
-            let y = sky.edge(a, b.max(x + width), below) + if below { drop } else { -0.82 };
+            let drop = if text.is_empty() { 0.95 } else { 1.05 };
+            let y = sky.edge(a, b.max(x + width), below) + if below { drop } else { -0.95 };
             let y = if pedal { *pedal_y.get_or_insert(y) } else { y };
             let start = self.items.len();
             if wedge {
@@ -839,7 +839,7 @@ impl Page {
                     self.line(end, y, 0., tick, 0.12);
                 }
                 if stop.star {
-                    self.inline(end - 1.56, y + 0.5, "\u{e655}", size, "");
+                    self.inline(end - 1.59, y + 0.5, "\u{e655}", size, "");
                 }
                 if let Some(stroke) = line.stroke
                     && end > a
