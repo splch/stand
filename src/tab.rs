@@ -4,7 +4,7 @@ use super::{
 };
 use roxmltree::Node;
 
-pub const GAP: f32 = 1.9;
+pub const GAP: f32 = 1.84;
 pub const BEND: f32 = 1.5; // width of one bend
 pub fn half_width(s: &str) -> f32 {
     s.chars().count() as f32 * 0.55 + 0.04
@@ -56,12 +56,12 @@ impl Page {
                     self.line(from, h.y - dy / 2., left - from, dy, 0.14);
                 }
                 if let Some(tie) = h.tie.1
-                    && let Some((from, y, rise)) = carry.close(tie, left, h.y - 0.35)
+                    && let Some((from, y, rise)) = carry.close(tie, left, h.y - 0.33)
                 {
                     self.arc(from, y, left, y, rise);
                 }
                 if let Some(tie) = h.tie.0 {
-                    carry.open(tie, right, h.y - 0.35, -0.7);
+                    carry.open(tie, right, h.y - 0.33, -0.7);
                 }
                 self.bends(&h.bends, right + 0.15, h.y);
                 let (text, id) = (text.clone(), h.id.clone());
@@ -71,7 +71,7 @@ impl Page {
         for (k, &(g, _)) in n.marks.iter().enumerate() {
             self.glyph(
                 x - font::glyph(g).0 / 2.,
-                -1.26 - k as f32 * 1.07,
+                -1.19 - k as f32 * 1.07,
                 g,
                 1.,
                 "",
@@ -86,10 +86,10 @@ impl Page {
             let left = x - font::glyph(n.rest()).0 * 0.98 / 2.;
             self.glyph(left, base + 1., n.rest(), 0.98, &n.id);
         } else if n.has_stem() {
-            self.line(x, base, 0., if n.value == 1 { 1.2 } else { 2.83 }, 0.13);
+            self.line(x, base, 0., if n.value == 1 { 1.2 } else { 1.98 }, 0.13);
             if n.value >= 3 && !beamed {
                 let flag = n.flag(false);
-                self.glyph(x - font::STEM / 2., base + 2.83, flag, 0.7, "");
+                self.glyph(x - font::STEM / 2., base + 1.98, flag, 0.7, "");
                 dot += font::glyph(flag).0 * 0.7;
             }
         }

@@ -21,7 +21,7 @@ import alto
 TARGET = Path(__file__).with_name("src") / "font.rs"
 FAMILY = "Stand Alto"
 POSTSCRIPT_NAME = "StandAlto-Regular"
-VERSION = "1.004"
+VERSION = "1.005"
 
 
 def master():

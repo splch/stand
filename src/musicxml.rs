@@ -1114,6 +1114,11 @@ impl Score {
         for (i, b) in score.bars.iter_mut().enumerate() {
             b.settle(&pairs);
             b.marks.sort_by_key(|m| m.time);
+            // Some files repeat a tempo mark for every part.
+            let mut tempos = BTreeSet::new();
+            b.marks.retain(|m| {
+                m.kind != "metronome" || tempos.insert((m.staff, m.time, m.text.clone()))
+            });
             for m in &b.marks {
                 if matches!(m.kind.as_str(), "wedge" | "pedal" | "line" | "trill") {
                     let key = (m.staff, m.kind.clone(), m.line.number);

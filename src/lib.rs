@@ -295,6 +295,7 @@ pub enum Shape {
     Text {
         text: String,
         size: f32,
+        width: f32,
         role: &'static str,
     },
     Dot,

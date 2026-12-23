@@ -1,7 +1,7 @@
 mod common;
 use common::*;
 use resvg::{tiny_skia, usvg};
-use stand_engraver::{Item, NotationMode, Page, Shape};
+use stand_engraver::{Item, NotationMode, Page, Score, Shape};
 
 #[test]
 fn guitar_low_e_and_lyric() {
@@ -66,6 +66,15 @@ fn chord_diagrams_clear_the_title_and_fret_numbers() {
     let mut score = part(&measures(&[&note("C4", 1, "")]));
     score.title = "A title over the diagrams".into();
     score.frames = vec![("D".into(), vec![-1, 10, 12, 11, 10, 0]); 12];
+    assert_clear(&score.layout(60., 80.)[0]);
+}
+
+#[test]
+fn wrapped_credits_and_the_first_staff_keep_clear() {
+    let words = r#"<direction placement="above"><direction-type><words>Slowly</words></direction-type></direction>"#;
+    let mut score = part(&measures(&[&format!("{words}{}", note("C4", 4, ""))]));
+    score.title = "A title long enough to wrap over the first staff ".repeat(2);
+    score.rights = "A notice long enough to wrap at the foot of the page. ".repeat(3);
     assert_clear(&score.layout(60., 80.)[0]);
 }
 
@@ -329,7 +338,7 @@ fn curves_pair_their_ends_or_disappear() {
     let [(arc, _)] = arcs(&p)[..] else {
         panic!("one slur between staves")
     };
-    assert!(matches!(arc.shape, Shape::Arc { dy, .. } if dy < -4.));
+    assert!(matches!(arc.shape, Shape::Arc { dy, .. } if dy < -3.));
     let c = note("C4", 4, "");
     assert!(arcs(&bars(&[&slur("C4", "start", 1), &c, &c])).is_empty());
     // A tie never joins two heads of one chord.
@@ -776,9 +785,11 @@ fn full_pages_spread_their_systems() {
     let bar = note("C5", 4, "");
     let layout = |bars| part(&measures(&vec![&bar[..]; bars])).layout(100., 140.);
     let gap = |p: &Page| p.systems[1].0 - p.systems[0].1;
-    let pages = layout(400);
-    assert!(gap(&pages[0]) > gap(&layout(60)[0]));
-    assert!(pages[0].systems.last().unwrap().1 <= 140.);
+    let pages = layout(600);
+    let end = pages[0].systems.last().unwrap().1;
+    assert!((138.9..=139.01).contains(&end));
+    // A short last page is no looser.
+    assert!(pages.len() > 1 && gap(pages.last().unwrap()) <= gap(&pages[0]) + 0.01);
 }
 
 #[test]
@@ -805,4 +816,49 @@ fn a_tall_brace_stays_off_the_staves() {
     let p = bars(&[&[GRAND, &low, BACK, &high].concat()]);
     let [_, top, right, bottom] = glyphs(&p, 0xe000).next().unwrap().bounds();
     assert!(bottom - top > 24. && right < p.bars[0].x);
+}
+
+#[test]
+fn a_page_shares_its_free_height_among_the_staves() {
+    let bar = note("C5", 4, "");
+    let part = |n| format!("<part>{}</part>", measures(&vec![&bar[..]; n]));
+    let layout = |n| {
+        let xml = format!("<score-partwise>{}{}</score-partwise>", part(n), part(n));
+        Score::parse(&xml).unwrap().layout(100., 140.)
+    };
+    let pages = layout(300);
+    assert!(pages.len() > 1);
+    for page in pages.iter().chain(&layout(9)) {
+        assert!(page.bars[0].height > 11.);
+        assert!(page.systems.last().unwrap().1 <= 139.01);
+        assert!(page.systems.windows(2).all(|s| s[0].1 < s[1].0));
+    }
+}
+
+#[test]
+fn curves_between_spread_staves_stay_on_the_page() {
+    let slur = |pitch, ty, staff| {
+        let slur = format!(r#"<notations><slur type="{ty}"/></notations>"#);
+        note(pitch, 4, &format!("<staff>{staff}</staff>{slur}"))
+    };
+    let rest = note("C5", 4, "<staff>1</staff>");
+    let (high, low) = (slur("C7", "start", 1), slur("C3", "stop", 2));
+    let first = [GRAND, &high].concat();
+    let bodies = [&[&first[..]], &vec![&rest[..]; 398][..], &[&low]].concat();
+    let pages = part(&measures(&bodies)).layout(100., 140.);
+    assert!(pages.len() > 1);
+    for page in &pages {
+        let clear = |i: &Item| i.bounds()[1] >= 0. && i.bounds()[3] <= page.height;
+        assert!(page.items.iter().all(clear));
+    }
+}
+
+#[test]
+fn a_repeated_tempo_mark_prints_once() {
+    let tempo = "<metronome><beat-unit>quarter</beat-unit><per-minute>70</per-minute></metronome>";
+    let page = bars(&[&[&direction(tempo).repeat(3), &note("C5", 4, "")[..]].concat()]);
+    assert_eq!(
+        texts(&page).iter().filter(|t| t.0.contains("70")).count(),
+        1
+    );
 }

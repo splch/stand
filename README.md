@@ -76,6 +76,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 Coordinates start at the page’s top left and increase rightward and downward. Scale overlays by `page.width` and `page.height`, since a dense system can exceed the requested size. One staff space spans 180 `viewBox` units and displays at 8 pixels, or 12 in large print.
 
+## Compared with other programs
+
+![Six bar charts. Stand fills the fewest pages on mixed scores (248; the others 272 to 326) and uses the least CPU time (0.012 seconds; the others 0.24 to 8.3). It draws 141 of 168 notation features, behind MuseScore’s 145. Verovio (121) and LilyPond (127) need fewer pages for songs than Stand (137). MuseScore spaces notes most evenly (1.8% variation; Stand 6.6%), and Stand’s lyrics are the smallest.](reports/comparison.svg)
+
+Measured in December 2026 with Verovio 6.5.0, MuseScore 4.7.8, LilyPond 2.26.0, OSMD 3.0.0, and alphaTab 1.9.0:
+
+- **Pages** cover the 138 scores that all six programs could draw.
+- **CPU time** is for one score of 380 notes and includes startup, plus Python for Verovio and Node for alphaTab.
+- **Notation** counts features that changed the page, not whether they were drawn well. Of the 168, 125 came from this README, which favors Stand.
+- **Uneven spacing** is how much the widths of equal notes vary within a line, across 69 melodies.
+
 ## MusicXML support
 
 Stand reads UTF-8 `score-partwise` files, plain or compressed (`.mxl`). Every part must have the same measures in the same order. Stand draws repeats and endings as written and numbers the first bar of each later system. The title block shows the text printed on the file’s first page, or else its metadata.

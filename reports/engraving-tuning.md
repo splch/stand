@@ -10,9 +10,19 @@ A search set Stand's spacing, text sizes and line weights, and the size and weig
 | White space around each symbol | Crowding and collisions | Distance to the nearest other ink, from 1′ (nothing) to 5′ (full marks) |
 | A mark that belongs to one note or staff | A mark that could belong to a neighbor | Distance to its own note or staff against the next one |
 | Even spacing in time | Equal notes with unequal widths | Widths of all pairs of durations in a line |
-| Many bars on a page | Page turns | Every version is printed on the same amount of paper |
+| Many bars on a page | Page turns | Paper used at a fixed staff size |
 
-A symbol scores the product of the first three measures. A score adds half the logarithm of its rhythm. Looser spacing uses more paper and so prints everything smaller, which makes white space earn its cost. Sizes assume an 8.4 mm staff read from 70 cm.
+A symbol scores the product of the first three measures. A score adds half the logarithm of its rhythm and pays a price for the logarithm of its paper. Sizes assume an 8.4 mm staff read from 70 cm.
+
+The price sets how tight the pages are. At 0.45 legibility stayed level with the version before. We chose 1.6, near the knee of the curve: up to there 1% less paper costs about 0.6% of legibility, and beyond it the tighter settings we found cost 1% to 2%.
+
+| Setting | Whole pages, 4,285 real scores | Legibility, 3,250 real scores |
+| --- | ---: | ---: |
+| Before paper had a price | 30,008 | 0.682 |
+| Price 0.45 | 25,876 (−14%) | 0.682 |
+| **Price 1.6, used** | **24,211 (−19%)** | **0.664 (−2.6%)** |
+
+A mark as near to a neighbor as to its owner counts as a coin toss, and a staff counts as part of its system only while its neighbors stand clearly farther away than its own lines.
 
 ## What matters most
 
@@ -35,54 +45,62 @@ A wrong pitch lasts for its note, a wrong length until the next barline, and a w
 1. It moves one number at a time, up and down, and halves the step when nothing helps.
 2. When a change fails, it tries to repair it with other numbers that affect the same marks. It finds them by measurement. An ending's number, for example, can only grow if its bracket rises.
 3. It refuses any change that makes a kind of mark collide more often than before tuning, or makes labels overlap or leave the page.
+4. It restarts from scattered values, because moving one number at a time gets stuck. We kept the best result, which no single step improved.
 
-Glyphs and drawn strokes have their own objective: how well a simulated eye (Watson and Ahumada's contrast sensitivity) notices a sign and tells it from similar ones, at three viewing sizes. Three rules keep it honest:
+Two gaps have a floor, since the search would close them: lines of text never touch, and an ending’s number stays 1′ above the notes.
+
+Glyphs and drawn strokes have their own objective: how well a simulated eye (Watson and Ahumada's contrast sensitivity) notices a sign and tells it from similar ones, at three viewing sizes. Five rules keep it honest:
 
 - Reading stops improving somewhere between 3 and 10 times threshold contrast, so the search averages over 4, 6, 10 and no limit.
 - Readers know a sign by its usual shape and size. A distorted sign matches that memory less well and loses in proportion.
 - The layout sets the price of larger or heavier signs, measured from 0.64 to 1.56 times their size.
+- The font has one weight. A sign pays for straying from it, so only signs that matter more can be a little bolder. The price is about the highest that costs no reading speed (0.02% at most).
+- Strokes keep apart, and no link gets thinner than 0.08 spaces or, if that was thinner, than in the untuned font.
 
 ## Data
 
 | Scores | Count | Use |
 | --- | ---: | --- |
-| Real | 400 | Tuning |
-| Generated, with rare signs, crowded marks or elisions | 116 | Tuning |
+| Real, and generated with rare signs, crowded marks or elisions | 500 | Tuning |
 | Real, in each other view | 80–130 (27 chord charts) | Tuning that view's own numbers |
 | Real | 1,035 | Checks during development |
 | Real TAB | 160 | Checks during development |
 | Generated | 360 | Checks during development |
-| Real | 3,250 | Final check, run twice |
+| Real | 3,250 | Final check, and the choice of paper price |
 
 The real scores come from PDMX, public test cases and score exports.
 
 ## Results
 
-Scores run from 0 to 1 and compare both versions on the same amount of paper. None of these sets was used for tuning.
+At the same staff size, against the version tuned before paper had a price:
 
-| Set | Before | After |
-| --- | ---: | ---: |
-| 3,250 real scores | 0.453 | 0.614 |
-| 1,035 real scores | 0.451 | 0.613 |
-| 160 TAB scores | 0.392 | 0.544 |
-| 200 generated scores with rare signs | 0.474 | 0.649 |
-| 160 generated scores with crowded marks | 0.534 | 0.637 |
+| Set | Paper | Legibility before | After |
+| --- | ---: | ---: | ---: |
+| 3,250 real scores | −25% | 0.682 | 0.664 |
+| 1,035 real scores | −25% | 0.682 | 0.664 |
+| 160 TAB scores | −26% | 0.614 | 0.588 |
+| 200 generated scores with rare signs | −14% | 0.705 | 0.689 |
+| 160 generated scores with crowded marks | −12% | 0.730 | 0.716 |
+| 300 real scores in large print | −24% | 0.478 | 0.454 |
 
-- Of the 3,250 real scores, 2,896 improved and 354 got worse.
-- **At the same staff size, music takes 3% more pages**: 35,034 against 33,973 over 5,205 scores. Larger text and clearer marks were worth it.
-- The gain held on 300 scores when each assumed constant, such as the viewing distance, changed by a fifth to a factor of two.
-- In a separate check on drawn pages, ink on ink fell from 0.18% to 0.13% of all ink in real scores, and from 0.78% to 0.08% in crowded ones.
-- No label overlaps another or leaves the page in any of the 5,205 scores. Two overlapped before.
+- **Whole pages fell 19%**, from 30,008 to 24,211 over the 4,285 real scores, and 18% in large print over 300 scores.
+- Legibility averages scores and kinds of sign. On the 3,250 scores the average kind fell from 0.710 to 0.702 and the average score from 0.663 to 0.625, mostly from tighter rhythm and clearance. Symbols kept their size within 0.5%.
+- Large print and TAB lost the most legibility, 5% and 4%. They share most of their numbers with the standard view, and their own numbers were tuned at a price of 0.45.
+- On 170 scores that no search saw, Stand filled 801 pages against 1,045 before. Verovio filled 857, OSMD 932, MuseScore 936 and alphaTab 967. On the 40 songs among them Stand still needs more paper than Verovio: 181 pages against 158. LilyPond drew only 138 of the 170. On those it filled 406 pages, Stand 385 and Verovio 418.
+- Stroke weights stray 4.5% from the font’s common weight, against 20.5% before, at the same reading speed.
+- In a separate check on 120 drawn scores, ink on ink rose from 0.12% to 0.14% of all ink.
+- In 6,412 scores no label overlaps another and nothing leaves the page.
 
-The final check exposed three faults that became rules: a small line under a large title, a fingering or *cresc.* under a TAB staff, and a rest under a beam. The weights by sound came later, so everything was tuned and checked once more.
+Much of the saving comes from two layout rules. Text now takes its real width in Times, where most letters used to reserve half as much again. And a page shares its spare height among its staves as well as its systems, so staves can start closer together.
 
 ## What the search cannot decide
 
 - **Unmoved.** The search tried the slash notehead and the mensural black notehead at other sizes and kept both, apart from the width that all noteheads share.
-- **Limits.** Digits and the common-time sign fill two spaces and can grow no taller. Triangle and diamond noteheads, the brace, square brackets and the grace slash stopped at the edge of the range searched, as did some stroke weights.
+- **Limits.** Digits and the common-time sign fill two spaces and can grow no taller. Triangle and diamond noteheads and the grace slash stopped at the edge of the range searched, as did the sizes of grace notes, cue notes, fingerings, bar numbers, part names and subtitles.
 - **Fixed by hand.** Page margins, fret diagrams and the height of a hyphen stayed as they were. The objective would shrink margins to nothing, and the typeface sets the hyphen.
 - **Rank.** Grace notes, credits and signs set in text would outgrow the notes, so they sit at a fixed limit.
 - **Contrast.** Line weights and rests depend on where reading stops improving. A limit of 4 times threshold favors thinner strokes than no limit.
+- **Evenness.** The weights are measured against the font as first drawn, half as strokes on the page and half in proportion to each sign. That split is a judgment.
 - **Style.** The model knows nothing about beauty or habit.
 
 ## Sources

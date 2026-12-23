@@ -30,7 +30,11 @@ impl Page {
             self.height * pixels,
             q(self.width),
             q(self.height),
-            when(large, r#" font-family="sans-serif" font-weight="bold""#)
+            if large {
+                r#" font-family="Arial,Helvetica,sans-serif" font-weight="bold""#
+            } else {
+                r#" font-family="Times New Roman,Times,serif""#
+            }
         );
         let mut seen = BTreeSet::new();
         for item in &self.items {
@@ -112,17 +116,33 @@ impl Item {
                     v + h
                 )
             }
-            Shape::Text { text, size, role } => format!(
-                r#"<text x="{x}" y="{y}"{} font-size="{}" class="{role}"{}{} text-anchor="middle">{}</text>"#,
-                when(!large, r#" font-family="serif""#),
-                q(*size),
-                when(role.contains("bold"), r#" font-weight="bold""#),
-                when(
-                    role.contains("italic") || role.contains("implied"),
-                    r#" font-style="italic""#
-                ),
-                escape(text)
-            ),
+            Shape::Text {
+                text,
+                size,
+                width,
+                role,
+            } => {
+                let bold = role.contains("bold");
+                let regular = !large && !bold;
+                // Hold a wider fallback font to the room it has, if the widths are known.
+                let length = match text.chars().all(|c| c < '\u{250}') {
+                    true => format!(
+                        r#" textLength="{}" lengthAdjust="spacingAndGlyphs""#,
+                        q(width / if regular { spacing::BOLD } else { 1. })
+                    ),
+                    false => String::new(),
+                };
+                format!(
+                    r#"<text x="{x}" y="{y}" font-size="{}" class="{role}"{}{}{length} text-anchor="middle">{}</text>"#,
+                    q(*size),
+                    when(bold, r#" font-weight="bold""#),
+                    when(
+                        role.contains("italic") || role.contains("implied"),
+                        r#" font-style="italic""#
+                    ),
+                    escape(text)
+                )
+            }
             Shape::Dot => format!(r#"<circle cx="{x}" cy="{y}" r="40"/>"#),
         }
     }
