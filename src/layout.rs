@@ -619,8 +619,9 @@ struct Measure<'a> {
     bar: &'a Bar,
     left: f32,
     right: f32,
-    columns: &'a spacing::Spacing,
-    tension: f32,
+    key: f32,
+    columns: BTreeMap<u32, f32>,
+    clefs: &'a BTreeMap<(usize, u32), f32>,
 }
 impl Measure<'_> {
     fn x(&self, n: &Note) -> f32 {
@@ -628,12 +629,10 @@ impl Measure<'_> {
     }
     // Place a time between two columns in proportion.
     fn at(&self, t: u32) -> f32 {
-        let place = |(&t, col): (&u32, &spacing::Column)| {
-            (t, self.left + col.note + col.spring * self.tension)
-        };
+        let place = |(&t, x): (&u32, &f32)| (t, self.left + x);
         let end = (self.bar.duration, self.right);
-        let next = self.columns.x.range(t..).next().map_or(end, place);
-        match self.columns.x.range(..t).next_back().map(place) {
+        let next = self.columns.range(t..).next().map_or(end, place);
+        match self.columns.range(..t).next_back().map(place) {
             Some((from, x)) if from < t && t < next.0 => {
                 x + (next.1 - x) * (t - from) as f32 / (next.0 - from) as f32
             }
@@ -816,16 +815,12 @@ impl Score {
             let left = margin + if start == 0 { indent } else { later };
             let x0 = left + first.prefix();
             let mut x = x0;
-            let size = |line: &[spacing::Spacing]| {
-                line.iter().map(|s| s.min + s.key).sum::<f32>() - line[0].key
-            };
             let room = width - 3. - x;
             let mut spacing = &loose[start..end];
-            if size(spacing) > room {
+            if spacing::size(spacing) > room {
                 spacing = &tight[start..end];
             }
-            let spring: f32 = spacing.iter().map(|s| s.spring).sum();
-            let mut tension = ((room - size(spacing)) / spring).max(0.);
+            let mut tension = spacing::tension(spacing, room, f32::MAX).max(0.);
             if fixed.is_none()
                 && self.figure_height == 0.
                 && end == self.bars.len()
@@ -834,15 +829,18 @@ impl Score {
                 tension = 1.19;
             }
             let mut measures = vec![];
-            for (bar, columns) in self.bars[start..end].iter().zip(spacing) {
-                x += if measures.is_empty() { 0. } else { columns.key };
-                let right = x + columns.min + tension * columns.spring;
+            for (bar, spacing) in self.bars[start..end].iter().zip(spacing) {
+                let key = spacing.key;
+                x += if measures.is_empty() { 0. } else { key };
+                let (columns, size) = spacing.place(tension);
+                let right = x + size;
                 measures.push(Measure {
                     bar,
                     left: x,
                     right,
+                    key,
                     columns,
-                    tension,
+                    clefs: &spacing.clefs,
                 });
                 x = right;
             }
@@ -992,14 +990,13 @@ impl Page {
             let b = m.bar;
             for &(staff, time, change) in &b.clefs {
                 if staff == j && !change.hide_clef && s.mode != NotationMode::Jianpu {
-                    let col = &m.columns.x[&time];
-                    let x = m.left + col.clef + col.spring * m.tension;
+                    let x = m.left + m.columns[&time] - m.clefs[&(j, time)];
                     self.glyph(x, change.clef_y(), change.clef, 1., "");
                 }
             }
             if i > 0 {
                 row[i - 1].bar.staves[j].new_key(b.staves[j], |x, y, code| {
-                    self.glyph(m.left - m.columns.key + x, y, code, 1., "");
+                    self.glyph(m.left - m.key + x, y, code, 1., "");
                 });
             }
             for (_, meter) in b.meters.iter().filter(|(staff, _)| *staff == j) {

@@ -261,21 +261,65 @@ pub fn dots(count: usize) -> f32 {
     }
 }
 
-// Notes and clefs share the same rhythmic stretch.
-pub struct Column {
-    pub note: f32,
-    pub clef: f32,
-    pub spring: f32,
+// The least step from beat to beat, across all staves.
+const STEP: f32 = 0.8;
+
+// Notes at one time, and the gap after them.
+struct Column {
+    note: f32,
+    spring: f32,
+    slack: f32, // stretch that the signs in the gap already take up
 }
 
 pub struct Spacing {
-    pub key: f32, // room for a new key inside a line
-    pub x: BTreeMap<u32, Column>,
+    pub key: f32,                           // room for a new key inside a line
+    pub clefs: BTreeMap<(usize, u32), f32>, // from a new clef to its beat
+    x: Vec<(u32, Column)>,
     pub min: f32,
-    pub spring: f32,
+    spring: f32, // stretch for a bar with little rhythm of its own
 }
 
-// A label's row: its staff, kind and verse.
+impl Spacing {
+    fn gaps(&self) -> impl Iterator<Item = (f32, f32)> {
+        let gaps = self.x.iter().map(|(_, c)| (c.spring, c.slack));
+        gaps.chain([(self.spring, 0.)])
+    }
+    // Place the notes of a stretched bar, and find its width.
+    pub fn place(&self, tension: f32) -> (BTreeMap<u32, f32>, f32) {
+        let mut more = 0.;
+        let place = |(t, c): &(u32, Column)| {
+            let x = c.note + more;
+            more += (c.spring * tension - c.slack).max(0.);
+            (*t, x)
+        };
+        let x = self.x.iter().map(place).collect();
+        (x, self.min + more + self.spring * tension)
+    }
+}
+
+/// The room that bars need inside a line.
+pub fn size(line: &[Spacing]) -> f32 {
+    line.iter().map(|s| s.min + s.key).sum::<f32>() - line[0].key
+}
+
+/// The tension that stretches bars over a room, at most `most`.
+pub fn tension(line: &[Spacing], room: f32, most: f32) -> f32 {
+    let room = room - size(line);
+    let mut tension = most;
+    // Each step drops gaps that their signs fill, so this ends.
+    loop {
+        let open = line.iter().flat_map(Spacing::gaps);
+        let open = open.filter(|(spring, slack)| spring * tension > *slack);
+        let (spring, slack) = open.fold((0., 0.), |a, b| (a.0 + b.0, a.1 + b.1));
+        let next = (room + slack) / spring;
+        if room <= 0. || next >= tension {
+            return if room > 0. { tension } else { room / spring };
+        }
+        tension = next;
+    }
+}
+
+// A row of notes or labels: its staff, kind and verse.
 type Row<'a> = (usize, &'a str, usize);
 
 impl Bar {
@@ -284,10 +328,11 @@ impl Bar {
         let chart = self.staves[0].chart();
         let pad = if tight { 0.108 } else { 0.178 };
         let minimum = font::glyph(0xe0a4).0 / 2. + pad;
-        let mut cols = BTreeMap::new();
-        let mut labels = BTreeMap::<u32, Vec<(Row, f32, f32)>>::new();
+        // The room that each row needs around each beat.
+        let mut rows = BTreeMap::<(u32, Row), (f32, f32)>::new();
         for n in &self.notes {
-            let (l, r, _) = cols.entry(n.time).or_insert((minimum, minimum, 0.));
+            let row = rows.entry((n.time, (n.staff, "", 0)));
+            let (l, r) = row.or_insert((minimum, minimum));
             let staff = self.staves[n.staff];
             if staff.mode == NotationMode::Jianpu {
                 let half = views::half_width(n, staff) + 0.26;
@@ -359,8 +404,9 @@ impl Bar {
                 let w =
                     text_width(&lyric.text, if large { 1.85 } else { 1.51 }, large) / 2. + 0.046;
                 let hyphen = if lyric.hyphen { 0.85 } else { 0. };
-                let row = (n.staff, "", lyric.verse);
-                labels.entry(n.time).or_default().push((row, w, w + hyphen));
+                let row = rows.entry((n.time, (n.staff, "lyric", lyric.verse)));
+                let (l, r) = row.or_default();
+                (*l, *r) = (l.max(w), r.max(w + hyphen));
             }
         }
         for m in &self.marks {
@@ -373,60 +419,80 @@ impl Bar {
                     _ => 1.82,
                 };
                 let w = m.width(size, large) / 2. + 0.28;
-                cols.entry(m.time).or_default();
-                let row = labels.entry(m.time).or_default();
-                row.push(((m.staff, &m.kind, 0), w - m.dx, w + m.dx));
+                let (l, r) = rows.entry((m.time, (m.staff, &m.kind, 0))).or_default();
+                (*l, *r) = (l.max(w - m.dx), r.max(w + m.dx));
             }
         }
+        let mut clefs = BTreeMap::new();
         for &(j, t, c) in &self.clefs {
             if !c.hide_clef && self.staves[j].mode != NotationMode::Jianpu {
-                cols.entry(t).or_default().2 = 2.86;
+                let (l, _) = rows.entry((t, (j, "", 0))).or_default();
+                *l += 2.86;
+                clefs.insert((j, t), *l);
             }
         }
-        let mut min = 0.35 + self.opening();
         if chart {
-            cols.entry(0).or_default();
+            rows.entry((0, (0, "", 0))).or_default();
         }
-        // Only a chart sets its labels beside the opening signs.
-        let open = if chart { min } else { 0. };
-        let mut spring = 0.;
+        let start = 0.35 + self.opening();
+        let step = if chart { 0. } else { STEP };
         let mut x: Vec<(u32, Column)> = vec![];
-        let mut times = cols.keys().copied().skip(1).chain([self.duration]);
         let mut edges = BTreeMap::new();
-        for (&t, &(l, r, clef_width)) in &cols {
-            let clef = min;
-            let note = min + l + clef_width;
-            x.push((t, Column { note, clef, spring }));
-            let last = |x: &[(u32, Column)]| x[x.len() - 1].1.note;
-            // Labels need room only between one another. Share it among the notes they pass.
-            for &(row, left, right) in labels.get(&t).into_iter().flatten() {
-                let (from, edge) = edges.get(&row).copied().unwrap_or((0, open));
-                let lack = edge + left - last(&x);
-                let share = lack.max(0.) / (x.len() - from).max(1) as f32;
-                for ((_, col), k) in x[from..].iter_mut().zip(1..) {
-                    col.note += share * k as f32;
-                    col.clef += share * k as f32;
-                }
-                edges.insert(row, (x.len(), edge.max(last(&x) + right)));
+        for (&(t, row), &(left, right)) in &rows {
+            if x.last().is_none_or(|c| c.0 < t) {
+                let note = x.last().map_or(start, |c| c.1.note + step);
+                x.push((
+                    t,
+                    Column {
+                        note,
+                        spring: 0.,
+                        slack: 0.,
+                    },
+                ));
             }
-            min = last(&x) + r;
-            let beats = times.next().unwrap().saturating_sub(t) as f32 / TICKS_PER_QUARTER as f32;
-            spring += if chart {
+            // Only a chart sets its labels beside the opening signs.
+            let open = if chart || row.1.is_empty() { start } else { 0. };
+            // Rows need room only for themselves. Share it among the columns they pass.
+            let (from, edge) = edges
+                .get(&row)
+                .map_or((0, open), |&(i, right): &(usize, f32)| {
+                    (i, x[i - 1].1.note + right)
+                });
+            let lack = edge + left - x[x.len() - 1].1.note;
+            let share = lack.max(0.) / (x.len() - from).max(1) as f32;
+            for ((_, col), k) in x[from..].iter_mut().zip(1..) {
+                col.note += share * k as f32;
+            }
+            edges.insert(row, (x.len(), right));
+        }
+        let edge = x.last().map_or(start, |c| c.1.note + step);
+        let edge = edges
+            .values()
+            .map(|&(i, right)| x[i - 1].1.note + right)
+            .fold(edge, f32::max);
+        // Leave room for a sign that fills the bar.
+        let min = edge.max(self.opening() + self.sign(pad));
+        // Signs use the stretch of their gap before they widen it.
+        let (mut end, mut spring) = ((self.duration, min), 0.);
+        for (t, col) in x.iter_mut().rev() {
+            let beats = end.0.saturating_sub(*t) as f32 / TICKS_PER_QUARTER as f32;
+            col.spring = if chart {
                 beats * 0.34
             } else {
                 (1.88 + 1.25 * beats.max(0.0625).log2()).clamp(0.25, 2.68)
             };
+            col.slack = (end.1 - col.note - step).max(0.);
+            spring += col.spring;
+            end = (*t, col.note);
         }
-        min = edges.values().map(|e| e.1).fold(min, f32::max);
-        // Leave room for a sign that fills the bar.
-        min = min.max(self.opening() + self.sign(pad)) + self.closing();
         let staves = last.staves.iter().zip(&self.staves);
         let keys = staves.map(|(a, b)| a.new_key(*b, |_, _, _| {}));
         Spacing {
             key: keys.fold(0., f32::max),
-            x: x.into_iter().collect(),
-            min: min.max(1.67),
-            spring: spring.max(0.58),
+            clefs,
+            x,
+            min: (min + self.closing()).max(1.67),
+            spring: (0.58 - spring).max(0.),
         }
     }
     // The least room between the opening and closing signs for one that stands for whole bars.
@@ -536,19 +602,19 @@ pub fn breaks(
     let mut cost = vec![0.; n + 1];
     for i in (0..n).rev() {
         let width = room - bars[i].prefix() - if i == 0 { indent } else { 0. };
-        let (mut min, mut spring) = (0., 0.);
+        let mut stretch = f32::MAX;
         cost[i] = f32::INFINITY;
         for j in i..n {
-            min += spacing[j].min + if j > i { spacing[j].key } else { 0. };
-            spring += spacing[j].spring;
+            let line = &spacing[i..=j];
             let breaks = j > i && !bars[j - 1].joins(&bars[j]) || file && bars[j].new_line;
             // Two tight bars are better than a line with only one.
-            let full =
-                min > width && (j > i + 1 || tight[i].min + tight[j].min + tight[j].key > width);
+            let full = size(line) > width
+                && (j > i + 1 || tight[i].min + tight[j].min + tight[j].key > width);
             if j > i && (full || breaks) {
                 break;
             }
-            let tension = (width - min) / spring - 0.52;
+            stretch = tension(line, width, stretch);
+            let tension = stretch - 0.52;
             let bad = if j + 1 == n && tension > 0. {
                 if i == j && i > 0 { 2.89 } else { 0. }
             } else {
