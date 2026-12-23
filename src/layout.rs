@@ -995,7 +995,7 @@ impl Page {
             for &(staff, time, change) in &b.clefs {
                 if staff == j && !change.hide_clef && s.mode != NotationMode::Jianpu {
                     let x = m.left + m.columns[&time] - m.clefs[&(j, time)];
-                    self.glyph(x, change.clef_y(), change.clef, 0.75, "");
+                    self.glyph(x, change.clef_y(), change.clef, spacing::CLEF_CHANGE, "");
                 }
             }
             if i > 0 {

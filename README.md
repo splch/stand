@@ -78,13 +78,13 @@ Coordinates start at the page’s top left and increase rightward and downward. 
 
 ## Compared with other programs
 
-![Six bar charts. Stand fills the fewest pages on mixed scores (248; the others 272 to 326) and uses the least CPU time (0.012 seconds; the others 0.24 to 8.3). It draws 141 of 168 notation features, behind MuseScore’s 145. Verovio (121) and LilyPond (127) need fewer pages for songs than Stand (135). MuseScore spaces notes most evenly (1.8% variation) and Stand least (7.6%), and Stand’s lyrics are the smallest.](reports/comparison.svg)
+![Six bar charts. Stand fills the fewest pages on mixed scores (240; the others 272 to 326) and songs (118; the others 121 to 180), uses the least CPU time (0.01 seconds; the others 0.18 to 5.9) and draws the most notation (164 of 168 features; MuseScore draws 145). MuseScore spaces notes most evenly (1.8% variation), ahead of Stand (2.4%). LilyPond has the largest lyrics (1.88 spaces), ahead of Stand (1.54).](reports/comparison.svg)
 
 Measured in December 2026 with Verovio 6.5.0, MuseScore 4.7.8, LilyPond 2.26.0, OSMD 3.0.0, and alphaTab 1.9.0:
 
-- **Pages** cover the 138 scores that all six programs could draw.
+- **Pages** cover the 138 scores that all six programs could draw. The lead on songs is narrow: on 90 other songs Stand used 2% less paper than Verovio, give or take 2%.
 - **CPU time** is for one score of 380 notes and includes startup, plus Python for Verovio and Node for alphaTab.
-- **Notation** counts features that changed the page, not whether they were drawn well. Of the 168, 125 came from this README, which favors Stand.
+- **Notation** counts features that changed the page, not whether they were drawn well. Of the 168, 125 came from this README, and Stand has since added most of those it lacked, so this favors Stand.
 - **Uneven spacing** is how much the widths of equal notes vary within a line, across 69 melodies.
 
 ## MusicXML support

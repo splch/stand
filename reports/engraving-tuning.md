@@ -21,7 +21,8 @@ The price sets how tight the pages are. At 0.45 legibility stayed level with the
 | Before paper had a price | 30,008 | 0.682 |
 | Price 0.45 | 25,876 (−14%) | 0.682 |
 | Price 1.6, used in 0.5.0 | 24,211 (−19%) | 0.664 (−2.6%) |
-| **Tuned again for 0.5.1** | **24,125 (−20%)** | **0.660 (−3.3%)** |
+| Tuned again for 0.5.1 | 24,125 (−20%) | 0.660 (−3.3%) |
+| **Tuned to lead for 0.6.0** | **21,671 (−28%)** | **0.557 (−18%)** |
 
 A mark as near to a neighbor as to its owner counts as a coin toss, and a staff counts as part of its system only while its neighbors stand clearly farther away than its own lines.
 
@@ -31,6 +32,37 @@ A mark as near to a neighbor as to its owner counts as a coin toss, and a staff 
 - New rules give long rests, measure repeats and tremolo strokes the room they need.
 - Six more searches started from the 0.5.0 values, scattered values and a tighter layout they found. We used one that takes 2.5% less paper than 0.5.0 on the 3,250 scores and loses 0.7% of legibility. The next two lost about 0.8% for each 1% of paper.
 - Equal notes vary more in width: 7.6% within a line, against 6.6% in 0.5.0. That is the least even of the six programs compared in the README.
+
+### Tuned to lead for 0.6.0
+
+The goal changed: lead the five other programs wherever possible, and come second elsewhere. **The model says this costs legibility.** Against 0.5.1, Stand fills 10% fewer pages and scores 16% lower. That is about three times the price of paper we chose for 0.5.0. No reader has tested whether the difference shows.
+
+What changed in the layout:
+
+- Each staff and each line of lyrics reserves only the room it needs. Before, the widest sign on any staff widened the gap for all of them.
+- Accidentals and ledger lines tuck in beside notes at other heights, and signs use the stretch of their gap before they widen it.
+- A crowded word may slide up to one space off the middle of its note. Two words always stand a word space apart.
+- Two voices share a head that looks the same in both. Otherwise one moves aside, so that no stem runs through the other voice.
+- Rests, clef changes, flags and time signatures keep clear of the stems, accidentals and barlines beside them.
+
+What changed in the search:
+
+- Lyrics may not go below 2.2 spaces, just larger than Verovio's and MuseScore's. LilyPond's are larger still. Matching them would cost about 17% more pages and the lead on songs.
+- Evenness counts ten times as much, and is stricter: equal notes lose all credit when one is a third narrower. A note twice as long need only be a fifth wider.
+- Paper costs 2 for most scores and 6.5 for songs, where the lead is hardest to win. At 1.6 and 4.5, songs fell to second place and legibility rose only 2%.
+
+Most of the loss is white space: ledger lines stick out less, and flags, accidentals and dynamics stand closer to their neighbors. Some signs also shrank to pay for the larger lyrics:
+
+| Sign | Size against 0.5.1 |
+| --- | ---: |
+| Lyrics | +46% |
+| Clef changes | −25% |
+| Dynamics | −20% |
+| Words such as *cresc.* | −18% |
+| Tuplet numbers, bar numbers and fingerings | −16% |
+| Notes, rests, accidentals, opening clefs and key signatures | unchanged |
+
+We chose among the last searches by their results on the scores in the README's chart, so those numbers favor Stand a little. On scores no search or comparison had used, Stand took 2% less paper than Verovio on 90 songs (95% interval 0% to 4%) and 12% less on 120 others (2% to 19%).
 
 ## What matters most
 
@@ -94,10 +126,10 @@ These are for 0.5.0, except where noted. At the same staff size, against the ver
 - **Whole pages fell 19%**, from 30,008 to 24,211 over the 4,285 real scores, and 18% in large print over 300 scores.
 - Legibility averages scores and kinds of sign. On the 3,250 scores the average kind fell from 0.710 to 0.702 and the average score from 0.663 to 0.625, mostly from tighter rhythm and clearance. Symbols kept their size within 0.5%.
 - Large print and TAB lost the most legibility, 5% and 4%. They share most of their numbers with the standard view, and their own numbers were tuned at a price of 0.45.
-- On 170 scores that no search saw, Stand 0.5.1 fills 803 pages, against 1,045 before. Verovio filled 857, OSMD 932, MuseScore 936 and alphaTab 967. On the 40 songs among them Stand still needs more paper than Verovio: 181 pages against 158. LilyPond drew only 138 of the 170. On those it filled 406 pages, Stand 385 and Verovio 418.
+- On the 170 scores without TAB in the comparison, Stand 0.6.0 uses 721 pages of paper, counting a last page only as far as its music. Stand 0.5.1 used 792, Verovio 857, OSMD 932, MuseScore 936 and alphaTab 967. LilyPond drew only 138 of them. On those it used 406, Stand 358 and Verovio 418. On all 40 songs Stand uses 156 and Verovio 158. (The 0.5.1 edition of this report set Stand's whole pages against the others' paper.)
 - Stroke weights stray 4.5% from the font’s common weight, against 20.5% before, at the same reading speed.
 - In a separate check on 120 drawn scores, ink on ink rose from 0.12% to 0.14% of all ink.
-- In 6,412 scores no label overlaps another and nothing leaves the page.
+- In 9,490 real scores drawn with 0.6.0, no label overlaps another and nothing leaves the page.
 
 Much of the saving comes from two layout rules. Text now takes its real width in Times, where most letters used to reserve half as much again. And a page shares its spare height among its staves as well as its systems, so staves can start closer together.
 

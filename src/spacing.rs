@@ -353,6 +353,8 @@ pub fn dots(count: usize) -> f32 {
     }
 }
 
+/// The size of a clef that changes inside a line.
+pub const CLEF_CHANGE: f32 = 0.75;
 /// The width of a barline.
 pub const BARLINE: f32 = 0.147;
 /// From a barline to the time signature.
@@ -574,7 +576,8 @@ impl Bar {
                 // The clef stands clear of everything on its staff at that beat.
                 let ink = rows.range((t, (j, "", 0))..(t, (j, "lyric", 0)));
                 let near = ink.filter(|r| ["", "ink", "ledger"].contains(&r.0.1.1));
-                let left = near.map(|r| r.1.0).fold(0., f32::max) + 0.81 * font::glyph(c.clef).0;
+                let left =
+                    near.map(|r| r.1.0).fold(0., f32::max) + CLEF_CHANGE * font::glyph(c.clef).0;
                 clefs.insert((j, t), left);
                 rows.entry((t, (j, "", 0))).or_default().0 = left + pad;
             }
