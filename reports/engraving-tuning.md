@@ -20,9 +20,17 @@ The price sets how tight the pages are. At 0.45 legibility stayed level with the
 | --- | ---: | ---: |
 | Before paper had a price | 30,008 | 0.682 |
 | Price 0.45 | 25,876 (−14%) | 0.682 |
-| **Price 1.6, used** | **24,211 (−19%)** | **0.664 (−2.6%)** |
+| Price 1.6, used in 0.5.0 | 24,211 (−19%) | 0.664 (−2.6%) |
+| **Tuned again for 0.5.1** | **24,125 (−20%)** | **0.660 (−3.3%)** |
 
 A mark as near to a neighbor as to its owner counts as a coin toss, and a staff counts as part of its system only while its neighbors stand clearly farther away than its own lines.
+
+### Tuned again for 0.5.1
+
+- **From page 2 on, 0.5.0 left only 0.06 spaces above the music.** The top margin was in the search by mistake, and most printers would clip music that high. It is 1.5 spaces again, and out of the search. That costs about 1% more pages.
+- New rules give long rests, measure repeats and tremolo strokes the room they need.
+- Six more searches started from the 0.5.0 values, scattered values and a tighter layout they found. We used one that takes 2.5% less paper than 0.5.0 on the 3,250 scores and loses 0.7% of legibility. The next two lost about 0.8% for each 1% of paper.
+- Equal notes vary more in width: 7.6% within a line, against 6.6% in 0.5.0. That is the least even of the six programs compared in the README.
 
 ## What matters most
 
@@ -47,7 +55,7 @@ A wrong pitch lasts for its note, a wrong length until the next barline, and a w
 3. It refuses any change that makes a kind of mark collide more often than before tuning, or makes labels overlap or leave the page.
 4. It restarts from scattered values, because moving one number at a time gets stuck. We kept the best result, which no single step improved.
 
-Two gaps have a floor, since the search would close them: lines of text never touch, and an ending’s number stays 1′ above the notes.
+Three sizes have a floor, since the search would shrink them: lines of text never touch, an ending’s number stays 1′ above the notes, and a multimeasure rest is at least twice as long as it is tall.
 
 Glyphs and drawn strokes have their own objective: how well a simulated eye (Watson and Ahumada's contrast sensitivity) notices a sign and tells it from similar ones, at three viewing sizes. Five rules keep it honest:
 
@@ -72,7 +80,7 @@ The real scores come from PDMX, public test cases and score exports.
 
 ## Results
 
-At the same staff size, against the version tuned before paper had a price:
+These are for 0.5.0, except where noted. At the same staff size, against the version tuned before paper had a price:
 
 | Set | Paper | Legibility before | After |
 | --- | ---: | ---: | ---: |
@@ -86,7 +94,7 @@ At the same staff size, against the version tuned before paper had a price:
 - **Whole pages fell 19%**, from 30,008 to 24,211 over the 4,285 real scores, and 18% in large print over 300 scores.
 - Legibility averages scores and kinds of sign. On the 3,250 scores the average kind fell from 0.710 to 0.702 and the average score from 0.663 to 0.625, mostly from tighter rhythm and clearance. Symbols kept their size within 0.5%.
 - Large print and TAB lost the most legibility, 5% and 4%. They share most of their numbers with the standard view, and their own numbers were tuned at a price of 0.45.
-- On 170 scores that no search saw, Stand filled 801 pages against 1,045 before. Verovio filled 857, OSMD 932, MuseScore 936 and alphaTab 967. On the 40 songs among them Stand still needs more paper than Verovio: 181 pages against 158. LilyPond drew only 138 of the 170. On those it filled 406 pages, Stand 385 and Verovio 418.
+- On 170 scores that no search saw, Stand 0.5.1 fills 803 pages, against 1,045 before. Verovio filled 857, OSMD 932, MuseScore 936 and alphaTab 967. On the 40 songs among them Stand still needs more paper than Verovio: 181 pages against 158. LilyPond drew only 138 of the 170. On those it filled 406 pages, Stand 385 and Verovio 418.
 - Stroke weights stray 4.5% from the font’s common weight, against 20.5% before, at the same reading speed.
 - In a separate check on 120 drawn scores, ink on ink rose from 0.12% to 0.14% of all ink.
 - In 6,412 scores no label overlaps another and nothing leaves the page.
@@ -97,7 +105,7 @@ Much of the saving comes from two layout rules. Text now takes its real width in
 
 - **Unmoved.** The search tried the slash notehead and the mensural black notehead at other sizes and kept both, apart from the width that all noteheads share.
 - **Limits.** Digits and the common-time sign fill two spaces and can grow no taller. Triangle and diamond noteheads and the grace slash stopped at the edge of the range searched, as did the sizes of grace notes, cue notes, fingerings, bar numbers, part names and subtitles.
-- **Fixed by hand.** Page margins, fret diagrams and the height of a hyphen stayed as they were. The objective would shrink margins to nothing, and the typeface sets the hyphen.
+- **Fixed by hand.** Page margins (in 0.5.0, all but the top one), fret diagrams and the height of a hyphen stayed as they were. The objective would shrink margins to nothing, and the typeface sets the hyphen.
 - **Rank.** Grace notes, credits and signs set in text would outgrow the notes, so they sit at a fixed limit.
 - **Contrast.** Line weights and rests depend on where reading stops improving. A limit of 4 times threshold favors thinner strokes than no limit.
 - **Evenness.** The weights are measured against the font as first drawn, half as strokes on the page and half in proportion to each sign. That split is a judgment.

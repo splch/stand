@@ -788,6 +788,8 @@ fn full_pages_spread_their_systems() {
     let pages = layout(600);
     let end = pages[0].systems.last().unwrap().1;
     assert!((138.9..=139.01).contains(&end));
+    // Printers cannot reach the edge of the paper.
+    assert!(pages[1..].iter().all(|p| p.systems[0].0 >= 1.5));
     // A short last page is no looser.
     assert!(pages.len() > 1 && gap(pages.last().unwrap()) <= gap(&pages[0]) + 0.01);
 }

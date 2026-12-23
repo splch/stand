@@ -1,15 +1,15 @@
 use super::*;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) const ACCIDENTAL_GAP: f32 = 0.51;
-pub(super) const LEDGER_EXTENSION: f32 = 0.57;
+pub(super) const ACCIDENTAL_GAP: f32 = 0.47;
+pub(super) const LEDGER_EXTENSION: f32 = 0.59;
 // From a notehead to its first dot, and from dot to dot.
-pub(super) const FIRST_DOT: f32 = 0.7;
-pub(super) const DOT_STEP: f32 = 0.93;
+pub(super) const FIRST_DOT: f32 = 0.74;
+pub(super) const DOT_STEP: f32 = 0.92;
 pub(super) const ARPEGGIO: f32 = 1.;
-pub(super) const ENCLOSURE_GAP: f32 = 0.49;
-pub(super) const REST_INSET: f32 = 0.7;
-pub(super) const PAUSE_GAP: f32 = 0.51;
+pub(super) const ENCLOSURE_GAP: f32 = 0.53;
+pub(super) const REST_INSET: f32 = 0.63;
+pub(super) const PAUSE_GAP: f32 = 0.52;
 
 pub(super) fn head(value: i8) -> u16 {
     match value {
@@ -41,8 +41,8 @@ impl Head {
 impl Note {
     pub(super) fn scale(&self) -> f32 {
         match (self.grace, self.cue) {
-            (true, _) => 0.76,
-            (_, true) => 0.77,
+            (true, _) => 0.71,
+            (_, true) => 0.72,
             _ => 1.,
         }
     }
@@ -100,12 +100,12 @@ impl Cluster {
         let (l, r) = (l - room, r + room);
         let (top, bottom) = (y + t, y + b);
         let gap = ACCIDENTAL_GAP * scale;
-        let mut x = self.left - 0.5 * scale - r;
+        let mut x = self.left - 0.46 * scale - r;
         for &[left, above, right, below] in &self.signs {
             if right + gap <= x + l {
                 break;
             }
-            if above < bottom + 0.186 && below > top - 0.186 {
+            if above < bottom + 0.193 && below > top - 0.193 {
                 x = x.min(left - gap - r);
             }
         }
@@ -174,7 +174,7 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
         let mut graces = BTreeMap::new();
         for n in b.notes.iter_mut().rev().filter(|n| n.grace) {
             let shift = graces.entry((n.staff, n.voice, n.time)).or_insert(0.);
-            *shift -= 2.28;
+            *shift -= 2.3;
             n.dx = *shift;
         }
         let mut columns = BTreeMap::new();
@@ -257,7 +257,7 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
 pub fn dots(count: usize) -> f32 {
     match count {
         0 => 0.,
-        n => FIRST_DOT + (n - 1) as f32 * DOT_STEP + 0.137,
+        n => FIRST_DOT + (n - 1) as f32 * DOT_STEP + 0.097,
     }
 }
 
@@ -282,7 +282,7 @@ impl Bar {
     // A tight bar has less white beside its notes.
     pub fn spacing(&self, last: &Bar, large: bool, tight: bool) -> Spacing {
         let chart = self.staves[0].chart();
-        let pad = if tight { 0.096 } else { 0.22 };
+        let pad = if tight { 0.108 } else { 0.178 };
         let minimum = font::glyph(0xe0a4).0 / 2. + pad;
         let mut cols = BTreeMap::new();
         let mut labels = BTreeMap::<u32, Vec<(Row, f32, f32)>>::new();
@@ -299,7 +299,7 @@ impl Bar {
             let rest = n.heads.is_empty();
             let half = font::glyph(if rest { n.rest() } else { head(n.value) }).0 * scale / 2.;
             if rest {
-                let room = half + 0.066;
+                let room = half + 0.07;
                 *l = l.max(room);
                 *r = r.max(room + dots(n.dots));
             }
@@ -310,7 +310,7 @@ impl Bar {
                     *r = r.max(w + n.dx + h.dx + h.bends.len() as f32 * tab::BEND);
                 }
                 let margin = if h.y <= -1. || h.y >= staff.height() + 1. {
-                    LEDGER_EXTENSION + 0.054
+                    LEDGER_EXTENSION + 0.061
                 } else {
                     pad
                 };
@@ -338,7 +338,7 @@ impl Bar {
                 *r = r.max(0.8 + pad + stem);
             }
             if n.arpeggio.is_some() {
-                *l = l.max(n.left_extent() - n.dx + ARPEGGIO + 0.155);
+                *l = l.max(n.left_extent() - n.dx + ARPEGGIO + 0.2);
             }
             // Wide marks need clearance on both sides of the beat.
             for &(code, _) in &n.marks {
@@ -357,8 +357,8 @@ impl Bar {
             }
             for lyric in &n.lyrics {
                 let w =
-                    text_width(&lyric.text, if large { 1.85 } else { 1.55 }, large) / 2. + 0.046;
-                let hyphen = if lyric.hyphen { 0.82 } else { 0. };
+                    text_width(&lyric.text, if large { 1.85 } else { 1.51 }, large) / 2. + 0.046;
+                let hyphen = if lyric.hyphen { 0.85 } else { 0. };
                 let row = (n.staff, "", lyric.verse);
                 labels.entry(n.time).or_default().push((row, w, w + hyphen));
             }
@@ -370,7 +370,7 @@ impl Bar {
                 let size = match (chart, large) {
                     (true, _) => 2.33,
                     (_, true) => 2.42,
-                    _ => 1.88,
+                    _ => 1.82,
                 };
                 let w = m.width(size, large) / 2. + 0.28;
                 cols.entry(m.time).or_default();
@@ -380,7 +380,7 @@ impl Bar {
         }
         for &(j, t, c) in &self.clefs {
             if !c.hide_clef && self.staves[j].mode != NotationMode::Jianpu {
-                cols.entry(t).or_default().2 = 2.8;
+                cols.entry(t).or_default().2 = 2.86;
             }
         }
         let mut min = 0.35 + self.opening();
@@ -414,7 +414,7 @@ impl Bar {
             spring += if chart {
                 beats * 0.34
             } else {
-                (1.86 + 1.24 * beats.max(0.0625).log2()).clamp(0.31, 2.66)
+                (1.88 + 1.25 * beats.max(0.0625).log2()).clamp(0.25, 2.68)
             };
         }
         min = edges.values().map(|e| e.1).fold(min, f32::max);
@@ -425,8 +425,8 @@ impl Bar {
         Spacing {
             key: keys.fold(0., f32::max),
             x: x.into_iter().collect(),
-            min: min.max(2.36),
-            spring: spring.max(0.54),
+            min: min.max(1.67),
+            spring: spring.max(0.58),
         }
     }
     // The least room between the opening and closing signs for one that stands for whole bars.
@@ -447,25 +447,25 @@ impl Bar {
     }
     pub fn opening(&self) -> f32 {
         if self.repeat {
-            self.repeat_x() + 1.81
+            self.repeat_x() + 1.77
         } else {
             self.meter_width()
         }
     }
     pub fn closing(&self) -> f32 {
         match self.end.as_str() {
-            "repeat" => 1.97,
-            double if double.contains('-') => 0.55,
-            _ => 0.046,
+            "repeat" => 1.92,
+            double if double.contains('-') => 0.73,
+            _ => 0.057,
         }
     }
     // An opening repeat stands clear of the time signature.
     pub fn repeat_x(&self) -> f32 {
         let width = self.meter_width();
-        if width > 0. { width + 0.4 } else { 0. }
+        if width > 0. { width + 0.34 } else { 0. }
     }
     pub fn meter_width(&self) -> f32 {
-        let widths = self.meters.iter().map(|m| m.1.place(|_, _, _| {}) + 0.59);
+        let widths = self.meters.iter().map(|m| m.1.place(|_, _, _| {}) + 0.67);
         widths.fold(0., f32::max)
     }
     pub fn prefix(&self) -> f32 {
@@ -547,15 +547,15 @@ pub fn breaks(
             if j > i && (full || breaks) {
                 break;
             }
-            let tension = (width - min) / spring - 0.59;
+            let tension = (width - min) / spring - 0.52;
             let bad = if j + 1 == n && tension > 0. {
-                if i == j && i > 0 { 2.58 } else { 0. }
+                if i == j && i > 0 { 2.89 } else { 0. }
             } else {
-                tension * if tension < 0. { 3.59 } else { 1. }
+                tension * if tension < 0. { 3.68 } else { 1. }
             };
             // The file's own lines split only where they must.
             let line = if file { 1e3 } else { 0. };
-            let end = if bars[j].end.is_empty() { 3.47 } else { 0. };
+            let end = if bars[j].end.is_empty() { 6.48 } else { 0. };
             let score = cost[j + 1] + line + bad.abs().powi(3) + end;
             if score < cost[i] {
                 next[i] = j + 1;

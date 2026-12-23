@@ -35,10 +35,10 @@ impl Staff {
             draw(0.57, self.height() / 2., self.clef);
             return 1.59 + font::glyph(self.clef).0;
         }
-        let mut x = 0.57;
+        let mut x = 0.58;
         if !self.hide_clef {
             draw(x, self.clef_y(), self.clef);
-            x += font::glyph(self.clef).0 + 0.64;
+            x += font::glyph(self.clef).0 + 0.51;
         }
         if self.hide_key {
             return x;
@@ -68,7 +68,7 @@ impl Staff {
             }
             accidental(y, code);
         }
-        x + 0.24
+        x + 0.22
     }
 
     // Draw the next bar's new key, or naturals when it has none.
@@ -221,14 +221,14 @@ impl Page {
                 let low = dir * (y + (to - y) * (far + t * t * t));
                 let over = ink.iter().filter(|b| b[0] - 0.13 < at && at < b[2] + 0.13);
                 let top = over.map(|&b| outer(b)).reduce(f32::max)?;
-                Some((near + far, top + 0.5 - low))
+                Some((near + far, top + 0.51 - low))
             })
             .collect();
         let steep = needs.iter().map(|(arch, need)| need / arch);
         let steep = steep.fold(rise.abs(), f32::max);
         let rise = steep.min((width / 4.).max(rise.abs()));
         let shift = needs.iter().map(|(arch, need)| need - arch * rise);
-        let shift = dir * shift.fold(0., f32::max).min(2.31);
+        let shift = dir * shift.fold(0., f32::max).min(2.41);
         let (y, to, rise) = (y + shift, to + shift, dir * rise);
         if dashed && width > 0. {
             let handles = [(x + width / 4., y + rise), (end - width / 4., to + rise)];
@@ -391,13 +391,13 @@ impl Page {
         for (s, size) in [
             (&score.title, 3_f32),
             (&score.subtitle, 1.65),
-            (&score.composer, 1.21),
-            (&words, 1.21),
-            (&score.tuning, 1.33),
+            (&score.composer, 1.32),
+            (&words, 1.32),
+            (&score.tuning, 1.47),
         ] {
             let size = self.pick(size, size.max(1.85));
             for line in spacing::wrap(s, size, self.width - 6., self.large_print) {
-                y += (size * 0.82 + 0.5).max(below + size);
+                y += (size * 0.83 + 0.49).max(below + size);
                 below = size * 0.3;
                 let size = size.min((self.width - 6.) / text_width(&line, 1., self.large_print));
                 self.label(self.width / 2., y, &line, size);
@@ -412,7 +412,7 @@ impl Page {
             y += score.figure_height;
         }
         if score.frames.is_empty() {
-            return y + below.max(0.42);
+            return y + below.max(0.49);
         }
         y += 0.3;
         let mut x = 3.;
@@ -449,7 +449,7 @@ impl Page {
     }
     // Set the copyright line at the foot of the page.
     fn footer(&mut self, rights: &str) {
-        let size = self.pick(1.76, 1.85);
+        let size = self.pick(1.78, 1.85);
         let lines = spacing::wrap(rights, size, self.width - 6., self.large_print);
         let end = self.systems.last().map_or(0., |s| s.1);
         let room = lines.len() as f32 * size * LINE + 1.;
@@ -598,14 +598,14 @@ struct Extender {
 }
 
 // Curves between staves arch upward.
-const CROSS_RISE: f32 = -1.48;
-const ORNAMENT_ACCIDENTAL: f32 = 0.67;
+const CROSS_RISE: f32 = -1.53;
+const ORNAMENT_ACCIDENTAL: f32 = 0.71;
 
 // The least step between lines of text, in text sizes.
 pub(super) const LINE: f32 = 1.29;
 // The most each staff may move away from the one above, and how much more systems may.
-const STAFF_SPREAD: f32 = 3.67;
-const SYSTEM_SHARE: f32 = 5.45;
+const STAFF_SPREAD: f32 = 3.92;
+const SYSTEM_SHARE: f32 = 4.74;
 
 struct Measure<'a> {
     bar: &'a Bar,
@@ -710,7 +710,7 @@ impl Score {
             let edge = within
                 .map(|(_, x)| *x)
                 .fold(if brace { 1.6 } else { 0. }, f32::max);
-            offsets.push(edge + 0.79);
+            offsets.push(edge + 0.74);
         }
         offsets
     }
@@ -760,7 +760,7 @@ impl Score {
                 .collect()
         };
         let (loose, tight) = (measure(false), measure(true));
-        let label_size = 1.74;
+        let label_size = 1.87;
         let ensemble = self.bars[0].ids.len() > 1;
         let offsets = self.group_offsets(&self.bars[0]);
         let margin = 3. + (offsets.into_iter().fold(0., f32::max) - 1.).max(0.);
@@ -821,9 +821,9 @@ impl Score {
             if fixed.is_none()
                 && self.figure_height == 0.
                 && end == self.bars.len()
-                && tension > 5.69
+                && tension > 5.95
             {
-                tension = 1.22;
+                tension = 1.19;
             }
             let mut measures = vec![];
             for (bar, columns) in self.bars[start..end].iter().zip(spacing) {
@@ -853,10 +853,10 @@ impl Score {
                     let names = if start == 0 { &self.names } else { &self.short };
                     let room = left - margin;
                     let lines = spacing::wrap(&names[j], label_size, room, large_print);
-                    let first = 2.5 - lines.len().saturating_sub(1) as f32 * label_size * 0.69;
+                    let first = 2.5 - lines.len().saturating_sub(1) as f32 * label_size * 0.64;
                     for (k, line) in lines.iter().enumerate() {
                         let size = label_size.min(room / text_width(line, 1., large_print));
-                        let y = first + k as f32 * label_size * 1.39;
+                        let y = first + k as f32 * label_size * 1.29;
                         staff.caption((room + 3.) / 2., y, line, size, "label");
                     }
                 }
@@ -893,11 +893,11 @@ impl Score {
             let full = y + depth + 1. + footer > height || options.breaks && first.new_page;
             if full && fixed.is_none() && !rows.is_empty() {
                 let room = height - end_of(&rows) - 1. - footer;
-                let most = (STAFF_SPREAD, 11.17);
+                let most = (STAFF_SPREAD, 11.78);
                 spread = p.fill(self, std::mem::take(&mut rows), &mut between, room, most);
                 pages.push(p);
                 p = blank();
-                y = 0.057;
+                y = 1.5;
             }
             p.staves = first.staves.len();
             p.width = p.width.max(x + 3.);
@@ -905,8 +905,8 @@ impl Score {
             rows.push(row);
             let gap = match (fixed, ensemble) {
                 (Some(_), _) => 2.,
-                (_, true) => 1.48,
-                _ => 0.29,
+                (_, true) => 1.42,
+                _ => 0.44,
             };
             y += depth + gap;
             start = end;
@@ -973,12 +973,12 @@ impl Page {
         for e in &mut carry.extenders {
             (e.from, e.to) = (left, left);
         }
-        let size = self.pick(1.55, 1.85);
+        let size = self.pick(1.51, 1.85);
         let large = self.large_print;
         let half = |l: &Lyric| text_width(&l.text, size, large) / 2.;
         let frets = carry.frets.values_mut().map(|v| &mut v.0);
         for from in frets.chain(carry.arcs.values_mut().map(|v| &mut v.0)) {
-            *from = left - 0.56;
+            *from = left - 0.52;
         }
         for (i, m) in row.iter().enumerate() {
             let b = m.bar;
@@ -986,7 +986,7 @@ impl Page {
                 if staff == j && !change.hide_clef && s.mode != NotationMode::Jianpu {
                     let col = &m.columns.x[&time];
                     let x = m.left + col.clef + col.spring * m.tension;
-                    self.glyph(x, change.clef_y(), change.clef, 0.97, "");
+                    self.glyph(x, change.clef_y(), change.clef, 1., "");
                 }
             }
             if i > 0 {
@@ -1026,7 +1026,7 @@ impl Page {
                 for e in [x, x + w] {
                     self.line(e, s.height() / 2. - 1., 0., 2., 0.14);
                 }
-                self.label(x + w / 2., -0.78, &b.rests.to_string(), 1.63);
+                self.label(x + w / 2., -0.76, &b.rests.to_string(), 1.62);
             }
             if j == 0 && (carry.ending || !b.ending.is_empty()) {
                 endings.push(m);
@@ -1102,7 +1102,7 @@ impl Page {
                     }
                 } else if e.voice == n.voice {
                     if e.open && !sung && !n.heads.is_empty() {
-                        e.to = x + 0.51;
+                        e.to = x + 0.56;
                     }
                     let stop = lyric.is_some_and(|l| l.extend == Some(false));
                     e.open &= !(sung || stop || n.heads.is_empty());
@@ -1110,7 +1110,7 @@ impl Page {
             }
             for l in &n.lyrics {
                 if l.hyphen || l.extend == Some(true) && !l.text.is_empty() {
-                    let from = x + half(l) + if l.hyphen { 0. } else { 0.48 };
+                    let from = x + half(l) + if l.hyphen { 0. } else { 0.46 };
                     carry.extenders.push(Extender {
                         hyphen: l.hyphen,
                         voice: n.voice,
@@ -1135,12 +1135,12 @@ impl Page {
         }
         let mut sky = self.music_skyline(left, right, carry);
         for (a, b, below, text, bracket) in tuplets {
-            let (a, b) = (a - 0.3, b + 0.3);
+            let (a, b) = (a - 0.31, b + 0.31);
             let dir = if below { 1. } else { -1. };
-            let y = sky.edge(a, b, below) + dir * 1.4;
+            let y = sky.edge(a, b, below) + dir * 1.42;
             let from = self.items.len();
-            let (middle, size) = ((a + b) / 2., 1.94);
-            let gap = if text.is_empty() { 0. } else { 0.57 };
+            let (middle, size) = ((a + b) / 2., 2.09);
+            let gap = if text.is_empty() { 0. } else { 0.58 };
             let half = text_width(text, size, self.large_print) / 2. + gap;
             if bracket {
                 for (x, end) in [(a, middle - half), (b, middle + half)] {
@@ -1151,11 +1151,11 @@ impl Page {
             self.label(middle, y + 0.5, text, size);
             sky.include(&self.items[from..]);
         }
-        let baseline = sky.edge(left, right, true) + 1.42;
+        let baseline = sky.edge(left, right, true) + 1.56;
         let from = self.items.len();
-        let size = self.pick(1.55, 1.85);
+        let size = self.pick(1.51, 1.85);
         let step = if lyrics.iter().any(|(_, l)| l.dots != 0) {
-            3.09
+            2.93
         } else {
             // Closer lines would push each other's words out of place.
             size * LINE
@@ -1179,7 +1179,7 @@ impl Page {
             } else if e.open && e.from > left {
                 self.line(e.from + 0.15, y - 0.72, 0.32, 0., 0.19);
             } else if gap > 0.5 {
-                let count = (gap / 13.94).ceil();
+                let count = (gap / 11.38).ceil();
                 for k in 0..count as usize {
                     let x = e.from + gap * (k as f32 + 0.5) / count;
                     self.line(x - 0.16, y - 0.72, 0.32, 0., 0.19);
@@ -1189,13 +1189,13 @@ impl Page {
         carry.extenders.retain(|e| e.open);
         sky.include(&self.items[from..]);
         self.directions(&mut sky, directions, &mut carry.lines, left, right);
-        let y = sky.edge(left, right, false) - 1.86; // 0.1 more than the number hangs
+        let y = sky.edge(left, right, false) - 1.86; // clear of the number, which hangs from the bracket
         let from = self.items.len();
         for m in endings {
             self.line(m.left, y, m.right - m.left, 0., 0.13);
             if !m.bar.ending.is_empty() {
-                self.line(m.left, y, 0., 1.76, 0.13);
-                self.label(m.left + 1., y + 1.76, &m.bar.ending, 1.61);
+                self.line(m.left, y, 0., 1.68, 0.13);
+                self.label(m.left + 1., y + 1.68, &m.bar.ending, 1.53);
             }
         }
         sky.include(&self.items[from..]);
@@ -1203,10 +1203,10 @@ impl Page {
         // Number the first bar of every system but the first.
         if j == 0 && carry.started {
             let from = self.items.len();
-            let (number, size) = (&row[0].bar.number, 1.22);
+            let (number, size) = (&row[0].bar.number, 1.46);
             let x = left - row[0].bar.prefix();
             let width = text_width(number, size, self.large_print);
-            let y = sky.edge(x, x + width, false) - 0.53;
+            let y = sky.edge(x, x + width, false) - 0.72;
             self.label(x + width / 2., y, number, size);
             sky.include(&self.items[from..]);
         }
@@ -1261,9 +1261,9 @@ impl Page {
                 .find(|&&[l, t, r, b]| rect[0] < r && rect[2] > l && rect[1] < b && rect[3] > t)
             {
                 item.y += if below {
-                    bottom - rect[1] + 0.4
+                    bottom - rect[1] + 0.43
                 } else {
-                    top - rect[3] - 0.4
+                    top - rect[3] - 0.43
                 };
                 rect = item.bounds();
             }
@@ -1392,7 +1392,7 @@ impl Page {
         let height = m.bar.staves[n.staff].height();
         let center = height / 2.;
         let whole = if n.value == 0 { center.min(1.) } else { 0. };
-        let shift = if n.polyphonic { dir * 2.04 } else { 0. };
+        let shift = if n.polyphonic { dir * 2.18 } else { 0. };
         let mut y = n.rest_y.unwrap_or(center - whole + shift);
         // Center a rest that has the staff to itself.
         let alone = |a: &Note| a.staff != n.staff || a.time == n.time && a.heads.is_empty();
@@ -1405,7 +1405,7 @@ impl Page {
         let half = width * n.scale() / 2.;
         // Clear the noteheads above or below, and simultaneous stems on the same side.
         if n.polyphonic {
-            let (above, below) = (1. - bounds[1], 1. + bounds[3]);
+            let (above, below) = (0.98 - bounds[1], 0.98 + bounds[3]);
             let near = |a: &&Note| a.staff == n.staff && (m.x(a) - cx).abs() < half + 1.;
             let notes: Vec<_> = m.bar.notes.iter().filter(near).collect();
             let mut heads: Vec<_> = notes.iter().flat_map(|a| &a.heads).map(|h| h.y).collect();
@@ -1419,7 +1419,7 @@ impl Page {
             let reaches = |h: &Head| (y - h.y) * dir < 5.;
             let mut stems = notes.into_iter().filter(stem);
             if stems.any(|a| a.heads.iter().any(reaches)) {
-                cx = x + dir * 0.63;
+                cx = x + dir * 0.62;
             }
         }
         // Move off a beam in whole spaces so that the hooks stay between the lines.
@@ -1484,7 +1484,7 @@ impl Page {
             let raise = if h.y.fract() == 0. { 0.5 } else { 0. };
             self.dots(x + end + width / 2., h.y - raise, n.dots);
             if let Some(tie) = h.tie.1
-                && let Some((from, y, r)) = carry.close(tie, cx - half, h.y - 0.43)
+                && let Some((from, y, r)) = carry.close(tie, cx - half, h.y - 0.39)
             {
                 self.arc(from, y, cx - half, h.y + r * 0.5, r);
             }
@@ -1496,10 +1496,10 @@ impl Page {
                 } else {
                     -dir
                 });
-                let y = h.y + side * 0.43;
+                let y = h.y + side * 0.39;
                 match h.tie.0 {
-                    Some(tie) => carry.open(tie, cx + half, y, side * 0.53),
-                    None => self.arc(cx + half, y, cx + half + 2., y, side * 0.53),
+                    Some(tie) => carry.open(tie, cx + half, y, side * 0.56),
+                    None => self.arc(cx + half, y, cx + half + 2., y, side * 0.56),
                 }
             }
         }
@@ -1527,7 +1527,7 @@ impl Page {
             }
         }
         let cross = group.iter().any(|v| v.1.staff != n.staff);
-        let mut over = high.min(0.) - 0.74;
+        let mut over = high.min(0.) - 0.78;
         let mut stem_tip = None;
         if staff.mode == NotationMode::Chant {
             return;
@@ -1547,7 +1547,7 @@ impl Page {
             let depth = group.iter().map(|a| a.1.value).max().unwrap();
             let grouped = group.len() > 1;
             let levels = if grouped { (depth - 4).max(0) } else { 0 };
-            let mut length = (3.44 + levels as f32 * 0.88) * scale;
+            let mut length = (3.48 + levels as f32 * 0.88) * scale;
             // Tremolo strokes need room between the heads and the beams.
             let hung = |value: i8| match value - 3 {
                 more @ 0.. if grouped => (font::BEAM + more as f32 * 0.88) * scale + STROKE_WHITE,
@@ -1583,11 +1583,11 @@ impl Page {
                 let middle = head + dir * middle.max(STROKE_WHITE + stroke_pile(count) / 2.);
                 self.tremolo(sx, middle, count);
             }
-            over = over.min(tip - 0.74);
+            over = over.min(tip - 0.78);
             if !grouped && n.value >= 3 {
                 let flag = n.flag(up);
                 self.glyph(sx - font::STEM * scale / 2., tip, flag, scale, "");
-                over = over.min(tip + font::glyph(flag).2[1] * scale - 0.37);
+                over = over.min(tip + font::glyph(flag).2[1] * scale - 0.35);
             }
             for (level, dx) in beams(group, i, |(m, a)| m.x(a)) {
                 let y = tip - dir * (font::BEAM / 2. + level * 0.88) * scale;
@@ -1652,7 +1652,7 @@ impl Page {
             if !small {
                 edges[k] = [edges[0].min(0.), edges[1].max(height)][k];
             }
-            let mut y = edges[k] + side * (0.73 + (b - t) / 2.);
+            let mut y = edges[k] + side * (0.72 + (b - t) / 2.);
             // Inside the staff, stand in a space.
             if small && y > 0. && y < height {
                 let space = y.floor() + 0.5;
@@ -1663,7 +1663,7 @@ impl Page {
             edges[k] = y + side * (b - t) / 2.;
             signed[k] = true;
         }
-        over = over.min(edges[0] - 0.49);
+        over = over.min(edges[0] - 0.51);
         let mut beside = x;
         for &(g, _) in n.marks.iter().filter(|m| !articulation(m)) {
             let wide = font::glyph(g).0;
@@ -1671,32 +1671,32 @@ impl Page {
             match g {
                 // An accidental follows its ornament.
                 0xe260..=0xe283 | 0xe440..=0xe461 => {
-                    self.glyph(beside + 0.3, over + 1.1, g, ORNAMENT_ACCIDENTAL, "");
+                    self.glyph(beside + 0.3, over + 1.08, g, ORNAMENT_ACCIDENTAL, "");
                     carry.signs.last_mut().unwrap().0.end += 1;
                 }
                 // A pause follows its note, above any beam.
                 0xe4ce | 0xe4d1 => {
                     let beam = stem_tip.filter(|_| up && group.len() > 1);
-                    let y = beam.unwrap_or(0.).min(0.) - 0.41;
+                    let y = beam.unwrap_or(0.).min(0.) - 0.42;
                     self.glyph(x + width / 2. + spacing::PAUSE_GAP, y, g, 1., "");
                 }
                 0xe4c1 | 0xe662 | 0xe665 => {
                     let tip = stem_tip.unwrap_or(height).max(edges[1]);
-                    self.glyph(x - wide / 2., low.max(tip).max(height) + 0.91, g, 1., "");
+                    self.glyph(x - wide / 2., low.max(tip).max(height) + 0.99, g, 1., "");
                     carry.signs.push((from..from + 1, true, false));
                 }
                 // Slides into and out of a note stand beside its top head.
                 0xe5d0 | 0xe5e0 => {
-                    self.glyph(x - n.left_extent() - wide - 0.22, top, g, 1., "");
+                    self.glyph(x - n.left_extent() - wide - 0.21, top, g, 1., "");
                 }
                 0xe5d5 | 0xe5d7 => {
                     let dots = spacing::dots(n.dots);
-                    self.glyph(x + end + width / 2. + dots + 0.22, top, g, 1., "");
+                    self.glyph(x + end + width / 2. + dots + 0.21, top, g, 1., "");
                 }
                 _ => {
                     self.glyph(x - wide / 2., over, g, 1., "");
                     carry.signs.push((from..from + 1, false, beside != x));
-                    over -= 1.75;
+                    over -= 1.8;
                     beside = x + wide / 2.;
                 }
             }
@@ -1705,10 +1705,10 @@ impl Page {
             if span.glissando {
                 let key = span.link.0;
                 if span.start {
-                    let from = x + width / 2. + 0.194;
+                    let from = x + width / 2. + 0.2;
                     carry.glissandi.insert(key, (from, top, span.stroke));
                 } else if let Some((a, y, stroke)) = carry.glissandi.remove(&key) {
-                    self.rule(a, y, x - width / 2. - 0.194 - a, top - y, 0.14, stroke);
+                    self.rule(a, y, x - width / 2. - 0.2 - a, top - y, 0.14, stroke);
                 }
                 continue;
             }
@@ -1718,19 +1718,19 @@ impl Page {
                 let head = if side < 0. { top } else { bottom };
                 let k = usize::from(side > 0.);
                 if signed[k] {
-                    edges[k] + side * 0.3
+                    edges[k] + side * 0.33
                 } else if side == dir
                     && rise.abs() >= 1.
                     && let Some(tip) = stem_tip
                 {
-                    tip + side * 0.83
+                    tip + side * 0.8
                 } else {
-                    head + side * 1.45 * scale
+                    head + side * 1.59 * scale
                 }
             };
             if span.start {
                 let side = span.side.unwrap_or(if n.polyphonic { dir } else { -dir });
-                let own = side * 1.01 * scale;
+                let own = side * 1.02 * scale;
                 let rise = if span.link.1 { CROSS_RISE } else { own };
                 carry.open(span.link, x, anchor(rise), rise);
                 if span.stroke == Stroke::Dashed {
@@ -1738,7 +1738,7 @@ impl Page {
                 }
             } else if let Some((from, y, rise)) = carry.close(span.link, x, anchor(CROSS_RISE)) {
                 let beside = !up && rise > 0. && rise < 1.;
-                let end = if beside { x - width / 2. - 0.123 } else { x };
+                let end = if beside { x - width / 2. - 0.132 } else { x };
                 let dashed = carry.dashed.contains(&span.link.0);
                 self.slur(carry.notes, [from, y, end, anchor(rise)], rise, dashed);
             }

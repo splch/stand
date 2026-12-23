@@ -127,7 +127,7 @@ fn runs(s: &str, size: f32, large: bool, mut draw: impl FnMut(f32, Run)) -> f32 
             (Some(style), _) => (Run::Style(style), 0.),
             (_, Some(code)) => {
                 let dynamic = (0xe520..=0xe526).contains(&code);
-                let (scale, gap) = if dynamic { (0.5, 0.) } else { (0.56, 0.5) };
+                let (scale, gap) = if dynamic { (0.5, 0.) } else { (0.56, 0.58) };
                 let scale = size * scale;
                 (Run::Sign(code, scale), (font::glyph(code).0 + gap) * scale)
             }
@@ -451,8 +451,8 @@ impl Sky {
     pub fn gap(&self, next: &Sky) -> f32 {
         next.0
             .iter()
-            .map(|(x, v)| self.0.get(x).map_or(4., |w| w.1) - v.0 + 0.43)
-            .fold(6.05, f32::max)
+            .map(|(x, v)| self.0.get(x).map_or(4., |w| w.1) - v.0 + 0.46)
+            .fold(5.93, f32::max)
     }
 }
 
@@ -510,18 +510,18 @@ impl Page {
         }
         // Set chord names on one baseline before stacking tempo and rehearsal marks.
         marks.sort_by_key(|(_, m)| !matches!(m.kind.as_str(), "harmony" | "implied" | "effect"));
-        let harmony_y = sky.edge(left, right, false) - 0.69;
+        let harmony_y = sky.edge(left, right, false) - 0.78;
         let mut spans = vec![];
         for (cx, m) in marks {
             let s = &m.text;
             let start = self.items.len();
             let w = match m.kind.as_str() {
-                "dynamics" => runs(s, 1.85, self.large_print, |_, _| {}),
+                "dynamics" => runs(s, 1.89, self.large_print, |_, _| {}),
                 _ => m.width(self.pick(1.75, 1.85), self.large_print).max(2.),
             };
             // Words begin at their beat. Other marks are centered on it.
             let words = matches!(m.kind.as_str(), "words" | "metronome");
-            let cx = if words { cx + w / 2. - 0.5 } else { cx };
+            let cx = if words { cx + w / 2. - 0.61 } else { cx };
             let x = cx.min(right - w / 2.).max(left + w / 2.);
             let below = match m.kind.as_str() {
                 "dynamics" if self.large_print => true,
@@ -529,25 +529,25 @@ impl Page {
                 _ => m.below,
             };
             let size: f32 = match m.kind.as_str() {
-                "fingering" => 1.52,
-                "effect" => 1.6,
-                "words" | "metronome" | "rehearsal" => self.pick(2.05, 1.85),
+                "fingering" => 1.82,
+                "effect" => 1.64,
+                "words" | "metronome" | "rehearsal" => self.pick(2.06, 1.85),
                 _ => 0.,
             };
             // Tall letters under the staff hang by their own height.
-            let drop = (size + 0.021).max(1.93);
-            let y = sky.edge(x - w / 2., x + w / 2., below) + if below { drop } else { -1.05 };
+            let drop = (size + 0.02).max(2.);
+            let y = sky.edge(x - w / 2., x + w / 2., below) + if below { drop } else { -1.04 };
             match m.kind.as_str() {
                 "figures" => {
                     for (i, line) in s.lines().enumerate() {
                         let y = y + i as f32 * self.pick(2.18, 2.9);
-                        self.caption(cx, y, line, 1.84, "figures");
+                        self.caption(cx, y, line, 2.11, "figures");
                     }
                 }
-                "wind" => self.caption(cx, y, s, 1.48, "wind"),
-                "name" => self.caption(cx, y, s, 1.48, "name"),
-                "harmony" => self.caption(x, harmony_y, s, 1.78, "harm"),
-                "implied" => self.caption(x, harmony_y, s, 1.78, "harm implied"),
+                "wind" => self.caption(cx, y, s, 1.38, "wind"),
+                "name" => self.caption(cx, y, s, 1.38, "name"),
+                "harmony" => self.caption(x, harmony_y, s, 1.72, "harm"),
+                "implied" => self.caption(x, harmony_y, s, 1.72, "harm implied"),
                 "effect" => self.caption(x, y, s, size, "technique"),
                 "fingering" => self.caption(x, y, s, size, "fing"),
                 "wedge" | "pedal" | "octave-shift" | "line" | "trill" => {
@@ -565,8 +565,8 @@ impl Page {
                         open.insert(key, (cx, next));
                     }
                 }
-                "segno" => self.glyph(x - 1., y - 0.57, 0xe047, 0.93, ""),
-                "coda" => self.glyph(x - 1., y - 0.57, 0xe048, 0.93, ""),
+                "segno" => self.glyph(x - 1., y - 0.6, 0xe047, 1.15, ""),
+                "coda" => self.glyph(x - 1., y - 0.6, 0xe048, 1.15, ""),
                 "harp-pedals" => {
                     self.line(x - 3., y - 1., 6., 0., 0.13);
                     self.line(x - 0.4, y - 2., 0., 2., 0.13);
@@ -583,7 +583,7 @@ impl Page {
                 "words" | "metronome" | "rehearsal" => {
                     let room = (right - left).max(1.);
                     let lines = spacing::wrap(s, size, room, self.large_print);
-                    let step = size * layout::LINE;
+                    let step = size * 1.33;
                     let boxed = m.kind == "rehearsal";
                     let rise = lines.len().saturating_sub(1) as f32 * step;
                     let mut y = if boxed { y - 0.45 } else { y };
@@ -596,8 +596,8 @@ impl Page {
                             .min(right - width * scale)
                             .max(left);
                         if boxed {
-                            let (left, top) = (start - 0.5, y - size - 0.092);
-                            let (width, height) = (width * scale + 1., size + 1.04);
+                            let (left, top) = (start - 0.51, y - size - 0.092);
+                            let (width, height) = (width * scale + 1., size + 1.01);
                             for (x, y, dx, dy) in [
                                 (left, top, width, 0.),
                                 (left, top + height, width, 0.),
@@ -612,7 +612,7 @@ impl Page {
                     }
                 }
                 "dynamics" => {
-                    self.inline(x - w / 2., y, s, 1.85, "");
+                    self.inline(x - w / 2., y, s, 1.89, "");
                 }
                 // A delayed ornament stands between two notes.
                 _ => self.label(x, y, s, 2.5),
@@ -633,7 +633,7 @@ impl Page {
             if end <= x && (wedge || kind == "octave-shift" || text.is_empty()) {
                 continue;
             }
-            let (pedal, size) = (kind == "pedal", 1.67);
+            let (pedal, size) = (kind == "pedal", 1.62);
             let width = runs(&text, size, self.large_print, |_, _| {});
             let scale = ((right - left) / width).min(1.);
             if !wedge {
@@ -641,7 +641,7 @@ impl Page {
             }
             let (a, b) = if pedal { (first, last) } else { (x, end) };
             // Words hang below their line.
-            let drop = if text.is_empty() { 1.11 } else { 1.22 };
+            let drop = if text.is_empty() { 1.11 } else { 1.23 };
             let y = sky.edge(a, b.max(x + width), below) + if below { drop } else { -1.11 };
             let y = if pedal { *pedal_y.get_or_insert(y) } else { y };
             let start = self.items.len();
@@ -668,7 +668,7 @@ impl Page {
                     self.line(end, y, 0., tick, 0.12);
                 }
                 if stop.star {
-                    self.inline(end - 1.75, y + 0.5, "\u{e655}", size, "");
+                    self.inline(end - 1.6, y + 0.5, "\u{e655}", size, "");
                 }
                 if let Some(stroke) = line.stroke
                     && end > a

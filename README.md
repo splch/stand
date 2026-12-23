@@ -78,7 +78,7 @@ Coordinates start at the page’s top left and increase rightward and downward. 
 
 ## Compared with other programs
 
-![Six bar charts. Stand fills the fewest pages on mixed scores (248; the others 272 to 326) and uses the least CPU time (0.012 seconds; the others 0.24 to 8.3). It draws 141 of 168 notation features, behind MuseScore’s 145. Verovio (121) and LilyPond (127) need fewer pages for songs than Stand (137). MuseScore spaces notes most evenly (1.8% variation; Stand 6.6%), and Stand’s lyrics are the smallest.](reports/comparison.svg)
+![Six bar charts. Stand fills the fewest pages on mixed scores (248; the others 272 to 326) and uses the least CPU time (0.012 seconds; the others 0.24 to 8.3). It draws 141 of 168 notation features, behind MuseScore’s 145. Verovio (121) and LilyPond (127) need fewer pages for songs than Stand (135). MuseScore spaces notes most evenly (1.8% variation) and Stand least (7.6%), and Stand’s lyrics are the smallest.](reports/comparison.svg)
 
 Measured in December 2026 with Verovio 6.5.0, MuseScore 4.7.8, LilyPond 2.26.0, OSMD 3.0.0, and alphaTab 1.9.0:
 

@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 830 592" width="830" height="592" role="img" aria-labelledby="t d" font-family="system-ui,-apple-system,Segoe UI,Helvetica,Arial,sans-serif">
 <title id="t">Stand and five other programs</title>
-<desc id="d">Pages, 108 mixed scores (fewer is better): Stand 248, LilyPond 279, Verovio 297, alphaTab 272, MuseScore 326, OSMD 312. Pages, 30 songs (fewer is better): Stand 137, LilyPond 127, Verovio 121, alphaTab 180, MuseScore 144, OSMD 164. CPU time, typical score (seconds, less is better): Stand 0.012, LilyPond 8.3, Verovio 0.24, alphaTab 0.47, MuseScore 1.2, OSMD no value. Notation drawn (of 168 features, more is better): Stand 141, LilyPond 117, Verovio 105, alphaTab 84, MuseScore 145, OSMD 92. Uneven note spacing (% variation, less is better): Stand 6.6, LilyPond 7.1, Verovio 2.9, alphaTab 2.7, MuseScore 1.8, OSMD 7.2. Lyric size (staff spaces, larger reads easier): Stand 1.08, LilyPond 1.88, Verovio 1.53, alphaTab no value, MuseScore 1.52, OSMD 1.40.</desc>
+<desc id="d">Pages, 108 mixed scores (fewer is better): Stand 248, LilyPond 279, Verovio 297, alphaTab 272, MuseScore 326, OSMD 312. Pages, 30 songs (fewer is better): Stand 135, LilyPond 127, Verovio 121, alphaTab 180, MuseScore 144, OSMD 164. CPU time, typical score (seconds, less is better): Stand 0.012, LilyPond 8.3, Verovio 0.24, alphaTab 0.47, MuseScore 1.2, OSMD no value. Notation drawn (of 168 features, more is better): Stand 141, LilyPond 117, Verovio 105, alphaTab 84, MuseScore 145, OSMD 92. Uneven note spacing (% variation, less is better): Stand 7.6, LilyPond 7.1, Verovio 2.9, alphaTab 2.7, MuseScore 1.8, OSMD 7.2. Lyric size (staff spaces, larger reads easier): Stand 1.06, LilyPond 1.88, Verovio 1.53, alphaTab no value, MuseScore 1.52, OSMD 1.40.</desc>
 <rect x=".5" y=".5" width="829" height="591" rx="8" fill="#ffffff" stroke="#d9d9d9"/>
 <text x="28" y="40" font-size="19" fill="#191919" font-weight="600" text-anchor="start">Stand and five other programs</text>
 <text x="28" y="63" font-size="14" fill="#666666" font-weight="400" text-anchor="start">Same scores, same A4 page and staff size. The best value in each panel is bold.</text>
@@ -26,8 +26,8 @@
 <text x="263.6" y="286" font-size="14" fill="#666666" font-weight="400" text-anchor="start">312</text>
 <text x="348" y="98" font-size="14" fill="#191919" font-weight="600" text-anchor="start">Pages, 30 songs</text>
 <text x="348" y="116" font-size="13" fill="#666666" font-weight="400" text-anchor="start">fewer is better</text>
-<path d="M348 132h110.2a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-110.2z" fill="#257de0"/>
-<text x="470.2" y="146" font-size="14" fill="#666666" font-weight="400" text-anchor="start">137</text>
+<path d="M348 132h108.5a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-108.5z" fill="#257de0"/>
+<text x="468.5" y="146" font-size="14" fill="#666666" font-weight="400" text-anchor="start">135</text>
 <path d="M348 160h101.8a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-101.8z" fill="#b9b9b9"/>
 <text x="461.8" y="174" font-size="14" fill="#666666" font-weight="400" text-anchor="start">127</text>
 <path d="M348 188h96.8a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-96.8z" fill="#b9b9b9"/>
@@ -73,22 +73,22 @@
 <text x="215.2" y="524" font-size="14" fill="#666666" font-weight="400" text-anchor="start">92</text>
 <text x="348" y="336" font-size="14" fill="#191919" font-weight="600" text-anchor="start">Uneven note spacing</text>
 <text x="348" y="354" font-size="13" fill="#666666" font-weight="400" text-anchor="start">% variation, less is better</text>
-<path d="M348 370h133.5a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-133.5z" fill="#257de0"/>
-<text x="493.5" y="384" font-size="14" fill="#666666" font-weight="400" text-anchor="start">6.6</text>
-<path d="M348 398h143.9a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-143.9z" fill="#b9b9b9"/>
-<text x="503.9" y="412" font-size="14" fill="#666666" font-weight="400" text-anchor="start">7.1</text>
-<path d="M348 426h56.4a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-56.4z" fill="#b9b9b9"/>
-<text x="416.4" y="440" font-size="14" fill="#666666" font-weight="400" text-anchor="start">2.9</text>
-<path d="M348 454h52.2a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-52.2z" fill="#b9b9b9"/>
-<text x="412.2" y="468" font-size="14" fill="#666666" font-weight="400" text-anchor="start">2.7</text>
-<path d="M348 482h33.5a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-33.5z" fill="#b9b9b9"/>
-<text x="393.5" y="496" font-size="14" fill="#191919" font-weight="700" text-anchor="start">1.8</text>
-<path d="M348 510h146.0a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-146.0z" fill="#b9b9b9"/>
-<text x="506" y="524" font-size="14" fill="#666666" font-weight="400" text-anchor="start">7.2</text>
+<path d="M348 370h146.0a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-146.0z" fill="#257de0"/>
+<text x="506" y="384" font-size="14" fill="#666666" font-weight="400" text-anchor="start">7.6</text>
+<path d="M348 398h136.1a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-136.1z" fill="#b9b9b9"/>
+<text x="496.1" y="412" font-size="14" fill="#666666" font-weight="400" text-anchor="start">7.1</text>
+<path d="M348 426h53.2a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-53.2z" fill="#b9b9b9"/>
+<text x="413.2" y="440" font-size="14" fill="#666666" font-weight="400" text-anchor="start">2.9</text>
+<path d="M348 454h49.3a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-49.3z" fill="#b9b9b9"/>
+<text x="409.3" y="468" font-size="14" fill="#666666" font-weight="400" text-anchor="start">2.7</text>
+<path d="M348 482h31.5a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-31.5z" fill="#b9b9b9"/>
+<text x="391.5" y="496" font-size="14" fill="#191919" font-weight="700" text-anchor="start">1.8</text>
+<path d="M348 510h138.1a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-138.1z" fill="#b9b9b9"/>
+<text x="498.1" y="524" font-size="14" fill="#666666" font-weight="400" text-anchor="start">7.2</text>
 <text x="584" y="336" font-size="14" fill="#191919" font-weight="600" text-anchor="start">Lyric size</text>
 <text x="584" y="354" font-size="13" fill="#666666" font-weight="400" text-anchor="start">staff spaces, larger reads easier</text>
-<path d="M584 370h82.2a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-82.2z" fill="#257de0"/>
-<text x="678.2" y="384" font-size="14" fill="#666666" font-weight="400" text-anchor="start">1.08</text>
+<path d="M584 370h80.6a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-80.6z" fill="#257de0"/>
+<text x="676.6" y="384" font-size="14" fill="#666666" font-weight="400" text-anchor="start">1.06</text>
 <path d="M584 398h146.0a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-146.0z" fill="#b9b9b9"/>
 <text x="742" y="412" font-size="14" fill="#191919" font-weight="700" text-anchor="start">1.88</text>
 <path d="M584 426h118.1a4 4 0 0 1 4 4v10a4 4 0 0 1 -4 4h-118.1z" fill="#b9b9b9"/>
