@@ -569,9 +569,12 @@ impl Bar {
         let mut clefs = BTreeMap::new();
         for &(j, t, c) in &self.clefs {
             if !c.hide_clef && self.staves[j].mode != NotationMode::Jianpu {
-                let (l, _) = rows.entry((t, (j, "", 0))).or_default();
-                *l += 2.19;
-                clefs.insert((j, t), *l);
+                // The clef stands clear of everything on its staff at that beat.
+                let ink = rows.range((t, (j, "", 0))..(t, (j, "lyric", 0)));
+                let near = ink.filter(|r| ["", "ink", "ledger"].contains(&r.0.1.1));
+                let left = near.map(|r| r.1.0).fold(0., f32::max) + 0.81 * font::glyph(c.clef).0;
+                clefs.insert((j, t), left);
+                rows.entry((t, (j, "", 0))).or_default().0 = left + pad;
             }
         }
         if chart {

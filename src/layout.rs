@@ -1433,15 +1433,22 @@ impl Page {
         };
         let (width, _, bounds) = font::glyph(n.rest());
         let half = width * n.scale() / 2.;
-        // Clear the noteheads above or below, and simultaneous stems on the same side.
+        // Clear the notes above or below, and simultaneous stems on the same side.
         if n.polyphonic {
             let (above, below) = (0.98 - bounds[1], 0.98 + bounds[3]);
             let near = |a: &&Note| a.staff == n.staff && (m.x(a) - cx).abs() < half + 1.;
             let notes: Vec<_> = m.bar.notes.iter().filter(near).collect();
-            let mut heads: Vec<_> = notes.iter().flat_map(|a| &a.heads).map(|h| h.y).collect();
-            heads.sort_by(|a, b| (a * dir).total_cmp(&(b * dir)));
-            for head in heads {
-                if y - head < above && head - y < below {
+            let mut heads = vec![];
+            for a in &notes {
+                let facing = a.stem == Some(!up) && a.value > 0 && a.time == n.time;
+                heads.extend(a.heads.iter().map(|h| (h.y, facing)));
+            }
+            heads.sort_by(|a, b| (a.0 * dir).total_cmp(&(b.0 * dir)));
+            for (head, facing) in heads {
+                // Another voice's stem runs from its head toward the rest, and to the middle line.
+                let stem = 3.5_f32.max((head - center) * dir) + 1.5;
+                let crosses = facing && (0. ..stem).contains(&((head - y) * dir));
+                if crosses || y - head < above && head - y < below {
                     y = if up { head - below } else { head + above };
                 }
             }

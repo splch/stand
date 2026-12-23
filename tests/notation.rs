@@ -720,6 +720,18 @@ fn clef_and_key_changes_stay_on_the_line() {
 }
 
 #[test]
+fn a_rest_clears_the_stem_of_the_other_voice() {
+    let back = "<backup><duration>1</duration></backup>";
+    for pitch in ["D4", "D3"] {
+        let low = note(pitch, 1, "<voice>1</voice><stem>up</stem>");
+        let rest = "<note><rest/><duration>1</duration><voice>2</voice><type>quarter</type></note>";
+        let p = bars(&[&format!("{low}{back}{rest}")]);
+        let head = glyphs(&p, 0xe0a4).next().unwrap().bounds();
+        assert!(glyphs(&p, 0xe4e5).next().unwrap().bounds()[1] > head[3]);
+    }
+}
+
+#[test]
 fn two_voices_share_a_head_that_looks_the_same() {
     let columns = |lower: &str| {
         let upper = note("C5", 2, "<voice>1</voice><stem>up</stem>");
@@ -734,6 +746,24 @@ fn two_voices_share_a_head_that_looks_the_same() {
     let down = "<voice>2</voice><stem>down</stem>";
     assert_eq!(columns(&note("C5", 2, down)), 1);
     assert_eq!(columns(&note("C5", 1, down)), 2);
+}
+
+#[test]
+fn a_clef_change_clears_the_signs_beside_it() {
+    let clef = "<attributes><clef><sign>G</sign></clef></attributes>";
+    let sharp = note("C4", 1, "<accidental>sharp</accidental>");
+    let flag = note("C5", 1, "<stem>up</stem>").replace("quarter", "eighth");
+    let bar =
+        format!("{flag}<attributes><clef><sign>F</sign></clef></attributes>{flag}{clef}{sharp}");
+    let p = part(&measures(&[&*bar; 12])).layout(100., 140.).remove(0);
+    let ink = |code| Vec::from_iter(glyphs(&p, code).map(Item::bounds));
+    let clefs = [ink(0xe050), ink(0xe062)].concat();
+    let signs = [ink(0xe262), ink(0xe240)].concat();
+    let touches = |a: &[f32; 4], b: &[f32; 4]| {
+        a[0] < b[2] + 0.1 && b[0] < a[2] + 0.1 && a[1] < b[3] && b[1] < a[3]
+    };
+    assert!(!signs.is_empty() && clefs.len() > 12);
+    assert!(!clefs.iter().any(|c| signs.iter().any(|s| touches(c, s))));
 }
 
 #[test]
