@@ -92,9 +92,12 @@ pub(super) fn stem_x(up: bool) -> f32 {
     if up { offset } else { -offset }
 }
 
+// Its symbol and dots, and whether its stem points up.
+type Look = (u16, usize, bool);
+
 #[derive(Default)]
 struct Cluster {
-    heads: Vec<(f32, f32, f32)>, // center, height, half width
+    heads: Vec<(f32, f32, f32, Look)>, // center, height, half width
     left: f32,
     signs: Vec<[f32; 4]>, // ink boxes, rightmost first
 }
@@ -244,15 +247,21 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
                     *right = n.dx + h.dx + half;
                     continue;
                 }
+                let look = (h.shape(head(n.value)), n.dots, up);
+                let stemmed = n.value > 0 && !n.grace && h.accidental.is_none();
                 // Neighboring heads overlap by the width of a stem, level heads don't.
-                while let Some(&(x, y, w)) = cluster.heads.iter().find(|&&(x, y, w)| {
+                while let Some(&(x, y, w, _)) = cluster.heads.iter().find(|&&(x, y, w, other)| {
+                    let off = (aside + h.dx - x).abs();
+                    // Two voices share a head that looks the same in both.
+                    let twin = stemmed && other == (look.0, look.1, !up);
                     (h.y - y).abs() < 1.
-                        && (aside + h.dx - x).abs() < half + w - (font::STEM + 0.02) * scale
+                        && off < half + w - (font::STEM + 0.02) * scale
+                        && !(twin && h.y == y && w == half && off < 0.01)
                 }) {
                     let lap = if h.y == y { -0.1 } else { font::STEM };
                     h.dx = x - aside + dir * (half + w - lap * scale);
                 }
-                cluster.heads.push((aside + h.dx, h.y, half));
+                cluster.heads.push((aside + h.dx, h.y, half, look));
                 cluster.left = cluster.left.min(aside + h.dx - half);
             }
         }
@@ -711,11 +720,11 @@ pub const BOLD: f32 = 1.07;
 pub fn text_width(s: &str, size: f32, large: bool) -> f32 {
     let em = |c| match c {
         '\u{1}'..='\u{4}' => 0.,
-        '|' => 0.2,
+        '|' | '\'' => 0.19,
         '¹' | '²' | '³' | '⁴'..='⁹' => 0.31,
         ' ' | '\u{a0}' | '.' | ',' => 0.25,
         'i' | 'j' | 'l' | 't' | '/' | '\\' | ':' | ';' | 'ì'..='ï' => 0.28,
-        '-' | '!' | '\'' | '`' | '(' | ')' | '[' | ']' | 'I' | 'f' | 'r' | '‘' | '’' => 0.33,
+        '-' | '!' | '`' | '(' | ')' | '[' | ']' | 'I' | 'f' | 'r' | '‘' | '’' => 0.33,
         'J' | 's' => 0.39,
         '?' | 'a' | 'c' | 'e' | 'z' | '"' | '“' | '”' | 'à'..='å' | 'ç'..='ë' => 0.44,
         '+' | '<' | '=' | '>' | 'F' | 'P' | 'S' => 0.56,

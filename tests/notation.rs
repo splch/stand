@@ -720,6 +720,23 @@ fn clef_and_key_changes_stay_on_the_line() {
 }
 
 #[test]
+fn two_voices_share_a_head_that_looks_the_same() {
+    let columns = |lower: &str| {
+        let upper = note("C5", 2, "<voice>1</voice><stem>up</stem>");
+        let back = "<backup><duration>2</duration></backup>";
+        let p = bars(&[&format!("{upper}{back}{lower}")]);
+        let heads = [0xe0a3, 0xe0a4].map(|c| Vec::from_iter(glyphs(&p, c).map(|i| i.x)));
+        let mut heads = heads.concat();
+        heads.sort_by(f32::total_cmp);
+        heads.dedup_by(|a, b| (*a - *b).abs() < 0.01);
+        heads.len()
+    };
+    let down = "<voice>2</voice><stem>down</stem>";
+    assert_eq!(columns(&note("C5", 2, down)), 1);
+    assert_eq!(columns(&note("C5", 1, down)), 2);
+}
+
+#[test]
 fn slurs_clear_the_notes_between_their_ends() {
     let low = |ty| {
         let slur = format!(r#"<slur type="{ty}" placement="above"/>"#);
