@@ -89,16 +89,16 @@ Measured in December 2026 with Verovio 6.5.0, MuseScore 4.7.8, LilyPond 2.26.0, 
 
 ## MusicXML support
 
-Stand reads UTF-8 `score-partwise` files, plain or compressed (`.mxl`). Every part must have the same measures in the same order. Stand draws repeats and endings as written and numbers the first bar of each later system. The title block shows the text printed on the file’s first page, or else its metadata.
+Stand reads `score-partwise` files, plain or compressed (`.mxl`), in UTF-8, UTF-16 or Latin-1. Every part must have the same measures in the same order. Stand draws repeats and endings as written and numbers the first bar of each later system. The title block shows the text printed on the file’s first page, or else its metadata.
 
 | Feature | Support and limits |
 | --- | --- |
-| Staves | Multiple voices, one to five lines, small staves, cross-staff beams, clef changes, cue notes, ties, lyrics, dynamics, part brackets and braces, chord symbols and diagrams, and percussion. A key change inside a bar appears at the next bar. |
-| Rhythm | Maxima through 1024th notes and rests. Tuplets show numbers, ratios, and brackets as written. Beams can cross barlines within a line. Tempo marks support dotted beats, rates, and beat-to-beat changes, but not `metronome-note` groups. |
-| Pitch | Shape notes, quarter tones in notes and key signatures, sori, koron, and figured bass. Stand ignores figured-bass extensions and octave limits in key signatures. |
+| Staves | Multiple voices, one to twelve lines, small staves, marks where a staff divides, cross-staff beams, clef changes, cue notes, ties, lyrics, dynamics, part brackets and braces, chord symbols and diagrams, percussion, scordatura, and accordion registration. A key change inside a bar appears at the next bar. |
+| Rhythm | Maxima through 1024th notes and rests. Tuplets show numbers, ratios, and brackets as written. Beams can cross barlines within a line and fan out. Tempo marks support dotted beats, rates, beat-to-beat changes, and swing. |
+| Pitch | Shape notes, quarter tones in notes and key signatures, sori, koron, and figured bass. Finer alterations print as the nearest quarter tone. Stand ignores octave limits in key signatures. |
 | Phrasing | Slurs pair by number across voices and staves, and glissandi and slides within one staff. Slurs arch over the notes between their ends and can be dashed. Stand ignores control points and omits any curve missing an end. Arpeggios span one chord, and tremolos one or two notes. |
 | TAB | Each note needs a string number, counted from 1 on the top line. A missing fret prints as `?`. Arrows show bends, and lines show whammy-bar dips. The title block names capos and any tuning but standard guitar’s. |
-| Symbols in text | Stand uses Alto outlines or text such as percussion names. Other private-use characters depend on the viewer’s fonts. |
+| Symbols in text | Stand uses Alto outlines or text such as percussion names, and finds signs by their SMuFL name. Other private-use characters depend on the viewer’s fonts. |
 
 Spacing, text sizes and Alto’s outlines were [tuned](https://github.com/splch/stand/blob/main/reports/engraving-tuning.md) to fit as much legible music on a page as possible, and checked on 3,250 other scores. Legibility is modeled from published reading limits, not tested on readers.
 
@@ -106,7 +106,7 @@ Stand rejects unsupported clefs and scores over three million XML nodes.
 
 ### Recovery
 
-By default, Stand repairs common XML errors, accepts octaves −1 and 10, infers two staves from numbered clefs and notes, takes a missing duration from the note value, moves notes on missing staves to the part’s last staff, and prints a rest for any note it can’t read. **Check stderr or `Score::warnings` for repairs**, since a misplaced end tag can change the music. To disable repairs, pass `--strict` or call `Score::parse_strict`. Neither mode validates the MusicXML schema. `repair_xml` repairs any XML.
+By default, Stand repairs common XML errors, accepts octaves −1 and 10, infers two staves from numbered clefs and notes, takes a missing duration from the note value, adds empty bars to a part that ends early, replaces characters that aren’t valid UTF-8, moves notes on missing staves to the part’s last staff, and prints a rest for any note it can’t read. **Check stderr or `Score::warnings` for repairs**, since a misplaced end tag can change the music. To disable repairs, pass `--strict` or call `Score::parse_strict`. Neither mode validates the MusicXML schema. `repair_xml` repairs any XML.
 
 ## Development
 

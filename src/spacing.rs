@@ -299,6 +299,8 @@ pub fn dots(count: usize) -> f32 {
     }
 }
 
+// From an accidental to the ink before it.
+const ACCIDENTAL_ROOM: f32 = 0.3;
 // The least step from beat to beat, across all staves.
 const STEP: f32 = 0.8;
 
@@ -364,13 +366,19 @@ impl Bar {
     // A tight bar has less white beside its notes.
     pub fn spacing(&self, last: &Bar, large: bool, tight: bool) -> Spacing {
         let chart = self.staves[0].chart();
-        let pad = if tight { 0.108 } else { 0.178 };
+        let (pad, step) = if tight { (0.108, 0.8) } else { (0.178, STEP) };
         let minimum = font::glyph(0xe0a4).0 / 2. + pad;
         // The room that each row needs around each beat.
         let mut rows = BTreeMap::<(u32, Row), (f32, f32)>::new();
+        let mut widen = |time, row, left: f32, right: f32| {
+            let room: &mut (f32, f32) = rows.entry((time, row)).or_default();
+            *room = (room.0.max(left), room.1.max(right));
+        };
+        let signed = |n: &&Note| n.heads.iter().any(|h| h.accidental.is_some());
+        let signed: BTreeSet<_> = self.notes.iter().filter(signed).map(|n| n.staff).collect();
         for n in &self.notes {
-            let row = rows.entry((n.time, (n.staff, "", 0)));
-            let (l, r) = row.or_insert((minimum, minimum));
+            let (mut left, mut right) = (minimum, minimum);
+            let (l, r) = (&mut left, &mut right);
             let staff = self.staves[n.staff];
             if staff.mode == NotationMode::Jianpu {
                 let half = views::half_width(n, staff) + 0.26;
@@ -392,14 +400,50 @@ impl Bar {
                     *l = l.max(w - n.dx - h.dx);
                     *r = r.max(w + n.dx + h.dx + h.bends.len() as f32 * tab::BEND);
                 }
-                let margin = if h.y <= -1. || h.y >= staff.height() + 1. {
-                    LEDGER_EXTENSION + 0.061
-                } else {
-                    pad
+                let x = n.dx + h.dx;
+                let wide = half + h.enclosures(scale).0;
+                *r = r.max(pad + wide + x + dots(n.dots));
+                if staff.strings > 0 || staff.mode == NotationMode::Jianpu {
+                    *l = l.max(pad - n.dx - h.left(half, scale));
+                    continue;
+                }
+                *l = l.max(pad + wide - x);
+                // Ledger lines need room only beside others on their side of the staff.
+                let ledger = h.y <= -1. || h.y >= staff.height() + 1.;
+                let end = half + LEDGER_EXTENSION;
+                if ledger {
+                    let row = (n.staff, "ledger", usize::from(h.y > 0.));
+                    widen(n.time, row, end + 0.061 - x, end + 0.061 + x);
+                }
+                if !signed.contains(&n.staff) {
+                    continue;
+                }
+                // An accidental needs room only beside ink at its own height.
+                let mut ink = |top: f32, bottom: f32, left, right| {
+                    let band = |y: f32| (y + 64.).clamp(0., 128.) as usize;
+                    for k in band(top)..=band(bottom) {
+                        widen(n.time, (n.staff, "ink", k), left, right);
+                    }
                 };
-                *l = l.max(margin - n.dx - h.left(half, scale));
-                let half = half + h.enclosures(scale).0;
-                *r = r.max(margin + half + n.dx + h.dx + dots(n.dots));
+                ink(h.y - 0.5, h.y + 0.5, 0., wide + x + dots(n.dots));
+                if ledger {
+                    let edge = if h.y > 0. { staff.height() } else { 0. };
+                    ink(h.y.min(edge), h.y.max(edge), 0., end + x);
+                }
+                if n.has_stem() {
+                    let up = n.stem_up(staff.height());
+                    let beamed = n.beams[0] != Beam::None;
+                    // A beam can be any height above its lowest notes.
+                    let length = if beamed { 12. } else { 3.5 };
+                    let end = if up { h.y - length } else { h.y + length };
+                    let flag = if n.value >= 3 && !beamed { 1. } else { 0. };
+                    ink(h.y.min(end), h.y.max(end), 0., x + stem_x(up) + flag);
+                }
+                if let Some(code) = h.accidental {
+                    let [_, top, _, bottom] = font::glyph(code).2.map(|v| h.y + v * scale);
+                    let reach = -n.dx - h.left(half, scale);
+                    ink(top, bottom, reach + ACCIDENTAL_ROOM, 0.);
+                }
             }
             if n.has_stem()
                 && n.value >= 3
@@ -444,10 +488,14 @@ impl Bar {
                 let w =
                     text_width(&lyric.text, if large { 1.85 } else { 1.51 }, large) / 2. + 0.046;
                 let hyphen = if lyric.hyphen { 0.85 } else { 0. };
-                let row = rows.entry((n.time, (n.staff, "lyric", lyric.verse)));
-                let (l, r) = row.or_default();
-                (*l, *r) = (l.max(w), r.max(w + hyphen));
+                widen(n.time, (n.staff, "lyric", lyric.verse), w, w + hyphen);
             }
+            if n.heads.is_empty() && signed.contains(&n.staff) {
+                for k in 64..=68 {
+                    widen(n.time, (n.staff, "ink", k), 0., *r - pad);
+                }
+            }
+            widen(n.time, (n.staff, "", 0), left, right);
         }
         for m in &self.marks {
             let kinds = ["harmony", "implied", "effect", "figures", "wind", "name"];
@@ -459,8 +507,7 @@ impl Bar {
                     _ => 1.82,
                 };
                 let w = m.width(size, large) / 2. + 0.28;
-                let (l, r) = rows.entry((m.time, (m.staff, &m.kind, 0))).or_default();
-                (*l, *r) = (l.max(w - m.dx), r.max(w + m.dx));
+                widen(m.time, (m.staff, &m.kind, 0), w - m.dx, w + m.dx);
             }
         }
         let mut clefs = BTreeMap::new();
@@ -475,7 +522,7 @@ impl Bar {
             rows.entry((0, (0, "", 0))).or_default();
         }
         let start = 0.35 + self.opening();
-        let step = if chart { 0. } else { STEP };
+        let step = if chart { 0. } else { step };
         let mut x: Vec<(u32, Column)> = vec![];
         let mut edges = BTreeMap::new();
         for (&(t, row), &(left, right)) in &rows {
@@ -491,7 +538,11 @@ impl Bar {
                 ));
             }
             // Only a chart sets its labels beside the opening signs.
-            let open = if chart || row.1.is_empty() { start } else { 0. };
+            let open = if chart || ["", "ink", "ledger"].contains(&row.1) {
+                start
+            } else {
+                0.
+            };
             // Rows need room only for themselves. Share it among the columns they pass.
             let (from, edge) = edges
                 .get(&row)
@@ -612,16 +663,16 @@ pub fn text_width(s: &str, size: f32, large: bool) -> f32 {
         '|' => 0.2,
         '¹' | '²' | '³' | '⁴'..='⁹' => 0.31,
         ' ' | '.' | ',' => 0.25,
-        'i' | 'j' | 'l' | 't' | '/' | '\\' | ':' | ';' => 0.28,
+        'i' | 'j' | 'l' | 't' | '/' | '\\' | ':' | ';' | 'ì'..='ï' => 0.28,
         '-' | '!' | '\'' | '`' | '(' | ')' | '[' | ']' | 'I' | 'f' | 'r' | '‘' | '’' => 0.33,
         'J' | 's' => 0.39,
-        '?' | 'a' | 'c' | 'e' | 'z' | '"' | '“' | '”' => 0.44,
+        '?' | 'a' | 'c' | 'e' | 'z' | '"' | '“' | '”' | 'à'..='å' | 'ç'..='ë' => 0.44,
         '+' | '<' | '=' | '>' | 'F' | 'P' | 'S' => 0.56,
         'B' | 'C' | 'E' | 'L' | 'R' | 'T' | 'Z' => 0.65,
         '&' | 'm' => 0.78,
         '%' | '@' | 'M' | 'W' | '—' | '…' => 0.92,
         'A'..='Z' | 'w' => 0.72,
-        '!'..='~' | '–' | 'ß'..='ɏ' => 0.5,
+        '!'..='~' | '–' | '«' | '»' | 'ß'..='ɏ' => 0.5,
         c if c > '\u{2fff}' => 1.,
         _ => 0.72,
     };
@@ -642,19 +693,19 @@ pub fn breaks(
     let mut cost = vec![0.; n + 1];
     for i in (0..n).rev() {
         let width = room - bars[i].prefix() - if i == 0 { indent } else { 0. };
-        let mut stretch = f32::MAX;
+        let mut stretch = [f32::MAX; 2];
         cost[i] = f32::INFINITY;
         for j in i..n {
-            let line = &spacing[i..=j];
             let breaks = j > i && !bars[j - 1].joins(&bars[j]) || file && bars[j].new_line;
-            // Two tight bars are better than a line with only one.
-            let full = size(line) > width
-                && (j > i + 1 || tight[i].min + tight[j].min + tight[j].key > width);
-            if j > i && (full || breaks) {
+            // Tight bars are better than another line.
+            let close = size(&spacing[i..=j]) > width;
+            if j > i && (breaks || close && size(&tight[i..=j]) > width) {
                 break;
             }
-            stretch = tension(line, width, stretch);
-            let tension = stretch - 0.52;
+            let line = if close { tight } else { spacing };
+            let stretch = &mut stretch[usize::from(close)];
+            *stretch = tension(&line[i..=j], width, *stretch);
+            let tension = *stretch - 0.52;
             let bad = if j + 1 == n && tension > 0. {
                 if i == j && i > 0 { 2.89 } else { 0. }
             } else {
