@@ -749,6 +749,29 @@ fn two_voices_share_a_head_that_looks_the_same() {
 }
 
 #[test]
+fn a_held_word_line_stops_before_the_next_word() {
+    let word = |text| format!("<lyric><text>{text}</text>");
+    let held = note("C5", 1, &(word("das") + "<extend/></lyric>"));
+    let next = note("C5", 1, &(word("strengths") + "</lyric>"));
+    // The bar is too long for its line, so nothing stretches it.
+    let p = bars(&[&[&held, &note("D5", 1, "").repeat(6), &next]
+        .map(String::as_str)
+        .concat()
+        .repeat(20)]);
+    let words = texts(&p).into_iter().filter(|t| t.0 == "strengths");
+    let words = Vec::from_iter(words.map(|t| t.2.bounds()));
+    let held = Vec::from_iter(strokes(&p).filter(|s| s.2 == 0. && s.3 == 0.13));
+    assert!(!held.is_empty());
+    for (line, dx, ..) in held {
+        assert!(
+            !words
+                .iter()
+                .any(|w| line.x < w[2] && line.x + dx > w[0] - 0.4)
+        );
+    }
+}
+
+#[test]
 fn a_flag_clears_the_barline() {
     // The bar is too long for its line, so nothing stretches it.
     let flag = note("C5", 1, "<stem>up</stem>").replace("quarter", "16th");

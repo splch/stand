@@ -618,6 +618,8 @@ pub(super) const LINE: f32 = 1.29;
 // The most each staff may move away from the one above, and how much more systems may.
 const STAFF_SPREAD: f32 = 3.54;
 const SYSTEM_SHARE: f32 = 5.5;
+// From a word to the line that holds it, or that holds the word before.
+const EXTENDER_GAP: f32 = 0.46;
 
 struct Measure<'a> {
     bar: &'a Bar,
@@ -1139,7 +1141,7 @@ impl Page {
             for l in &n.lyrics {
                 let x = middles[&std::ptr::from_ref(l)];
                 if l.hyphen || l.extend == Some(true) && !l.text.is_empty() {
-                    let from = x + half(l) + if l.hyphen { 0. } else { 0.46 };
+                    let from = x + half(l) + if l.hyphen { 0. } else { EXTENDER_GAP };
                     carry.extenders.push(Extender {
                         hyphen: l.hyphen,
                         voice: n.voice,
@@ -1190,7 +1192,7 @@ impl Page {
             // Closer lines would push each other's words out of place.
             size * LINE
         };
-        for (x, l) in lyrics {
+        for &(x, l) in &lyrics {
             let y = baseline + l.verse as f32 * step;
             self.caption(x, y, &l.text, size, "verse");
             for i in 0..l.dots.unsigned_abs() {
@@ -1203,6 +1205,11 @@ impl Page {
             let y = baseline + e.verse as f32 * step;
             let gap = e.to - e.from;
             if !e.hyphen {
+                // Stop before the next word, whichever voice sings it.
+                let words = lyrics.iter().filter(|(_, l)| l.verse == e.verse);
+                let words = words.filter(|(x, l)| x + half(l) > e.from);
+                let ends = words.map(|(x, l)| x - half(l) - EXTENDER_GAP - e.from);
+                let gap = ends.fold(gap, f32::min);
                 if gap > 0.5 {
                     self.line(e.from, y, gap, 0., 0.13);
                 }
