@@ -54,6 +54,8 @@ fn can_repair(error: &Error) -> bool {
         error,
         Error::UnexpectedCloseTag(..)
             | Error::UnclosedRootNode
+            | Error::UnexpectedEndOfStream
+            | Error::InvalidName(_)
             | Error::MalformedEntityReference(_)
             | Error::InvalidChar2(..)
             | Error::DuplicatedAttribute(..)
@@ -71,6 +73,10 @@ fn fix(xml: &str, warnings: &mut Vec<String>) -> Option<String> {
     let mut missing = vec![];
     let mut edits = vec![];
     let mut i = 0;
+    // Drop a tag that the end of the file cuts short.
+    let whole = xml;
+    let cut = xml.rfind('<').filter(|&at| !xml[at..].contains('>'));
+    let xml = &xml[..cut.unwrap_or(xml.len())];
     while i < xml.len() {
         if edits.len() + missing.len() > LIMIT {
             return None;
@@ -150,6 +156,10 @@ fn fix(xml: &str, warnings: &mut Vec<String>) -> Option<String> {
         };
         edits.push((at..at, format!("</{name}>"), action));
     }
+    if xml.len() < whole.len() {
+        let action = "removed half a tag at end of file (possible truncation)";
+        edits.push((xml.len()..whole.len(), String::new(), action));
+    }
     if edits.is_empty() || edits.len() > LIMIT {
         return None;
     }
@@ -157,12 +167,12 @@ fn fix(xml: &str, warnings: &mut Vec<String>) -> Option<String> {
     let mut out = String::with_capacity(xml.len());
     let mut last = 0;
     for (Range { start, end }, new, action) in edits {
-        out.push_str(xml.get(last..start)?);
+        out.push_str(whole.get(last..start)?);
         out.push_str(&new);
         warnings.push(format!("byte {start}: {action}"));
         last = end;
     }
-    out.push_str(&xml[last..]);
+    out.push_str(&whole[last..]);
     Some(out)
 }
 

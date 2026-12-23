@@ -121,7 +121,9 @@ impl Item {
                 size,
                 width,
                 role,
+                color,
             } => {
+                let fill = color.map(|rgb| format!(r##" fill="#{rgb:06x}""##));
                 let bold = role.contains("bold");
                 let regular = !large && !bold;
                 // Hold a wider fallback font to the room it has, if the widths are known.
@@ -133,8 +135,9 @@ impl Item {
                     false => String::new(),
                 };
                 format!(
-                    r#"<text x="{x}" y="{y}" font-size="{}" class="{role}"{}{}{length} text-anchor="middle">{}</text>"#,
+                    r#"<text x="{x}" y="{y}" font-size="{}" class="{role}"{}{}{}{length} text-anchor="middle">{}</text>"#,
                     q(*size),
+                    fill.unwrap_or_default(),
                     when(bold, r#" font-weight="bold""#),
                     when(
                         role.contains("italic") || role.contains("implied"),

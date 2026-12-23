@@ -45,7 +45,64 @@ fn beat(value: i8) -> u16 {
     }
 }
 
+// Name the instruments of a percussion picture, and the material of a stick.
+fn percussion(e: Node) -> String {
+    let named = |n: Node| match n.text().map(str::trim) {
+        Some(s) if !s.is_empty() => Some(s.to_owned()),
+        _ if n.first_element_child().is_none() => Some(n.tag_name().name().to_owned()),
+        _ => None,
+    };
+    let names = e.descendants().skip(1).filter(Node::is_element);
+    names.filter_map(named).collect::<Vec<_>>().join(" ")
+}
+
+// Name each retuned string, as in "6 = D".
+fn scordatura(e: Node) -> String {
+    let string = |a: Node| {
+        let step = musicxml::step_index(text(a, "tuning-step")).ok()?;
+        let alter = musicxml::alteration(text(a, "tuning-alter")).unwrap_or(0);
+        let name = views::pitch_name(step, alter);
+        Some(format!("{} = {name}", a.attribute("string")?))
+    };
+    children(e, "accord")
+        .filter_map(string)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+// Groups of notes on each side of a relation, such as swing eighths.
+fn tempo_notes(e: Node) -> String {
+    let mut s = String::new();
+    for n in e.children().filter(Node::is_element) {
+        if n.has_tag_name("metronome-relation") {
+            s.push_str(" = ");
+        } else if n.has_tag_name("metronome-note") {
+            let Some(v) = musicxml::value(text(n, "metronome-type")) else {
+                continue;
+            };
+            let beam = text(n, "metronome-beam");
+            match (v, beam) {
+                (3, "begin") => s.push('♫'),
+                (3, "end") if s.ends_with('♫') => (),
+                _ => s.extend(char::from_u32(beat(v).into())),
+            }
+            s.extend(children(n, "metronome-dot").map(|_| '𝅭'));
+            if children(n, "metronome-tuplet").any(|t| t.attribute("type") == Some("stop")) {
+                s.push_str(match text(e, "actual-notes") {
+                    "3" => "³",
+                    "5" => "⁵",
+                    _ => "",
+                });
+            }
+        }
+    }
+    s
+}
+
 fn tempo(e: Node) -> String {
+    if children(e, "metronome-note").next().is_some() {
+        return tempo_notes(e);
+    }
     let mut s = String::new();
     for c in e.children() {
         match c.tag_name().name() {
@@ -63,6 +120,28 @@ fn tempo(e: Node) -> String {
         }
     }
     s
+}
+
+// SMuFL names that a file may use for a sign of its own.
+#[rustfmt::skip]
+const NAMED: &[(&str, char)] = &[
+    ("segno", '\u{e047}'), ("coda", '\u{e048}'), ("gClef", '\u{e050}'), ("fClef", '\u{e062}'),
+    ("cClef", '\u{e05c}'), ("repeat1Bar", '\u{e500}'), ("fermataAbove", '\u{e4c0}'),
+    ("fermataShortAbove", '\u{e4c4}'), ("fermataLongAbove", '\u{e4c6}'),
+    ("breathMarkComma", '\u{e4ce}'), ("caesura", '\u{e4d1}'), ("ornamentTrill", '\u{e566}'),
+    ("ornamentTurn", '\u{e567}'), ("ornamentMordent", '\u{e56d}'), ("dynamicPiano", '\u{e520}'),
+    ("dynamicMezzo", '\u{e521}'), ("dynamicForte", '\u{e522}'), ("stringsDownBow", '\u{e610}'),
+    ("stringsUpBow", '\u{e612}'), ("stringsHarmonic", '\u{e614}'), ("pluckedDamp", '\u{e638}'),
+    ("pluckedDampAll", '\u{e639}'), ("keyboardPedalPed", '\u{e650}'),
+    ("keyboardPedalUp", '\u{e655}'), ("miscEyeglasses", '\u{ec62}'),
+];
+// The sign or the words of an element outside the format's own list.
+pub fn other(e: Node) -> String {
+    let name = e.attribute("smufl").or(e.text()).unwrap_or("").trim();
+    match NAMED.iter().find(|s| s.0 == name) {
+        Some(s) => s.1.into(),
+        None => plain(e.text().unwrap_or("")).trim().into(),
+    }
 }
 
 fn symbol(c: char) -> Option<u16> {
@@ -157,6 +236,8 @@ impl Mark {
             dx: 0.,
             nashville: None,
             line: LineEnd::default(),
+            color: None,
+            round: false,
         }
     }
     pub fn width(&self, size: f32, large: bool) -> f32 {
@@ -271,7 +352,9 @@ pub fn read(n: Node, b: &mut Bar, staff: usize, time: u32, frames: &mut Vec<(Str
         let figure = |f| {
             let [prefix, number, suffix] =
                 ["prefix", "figure-number", "suffix"].map(|t| text(f, t));
-            format!("{}{number}{}", sign(prefix), sign(suffix))
+            let held = children(f, "extend").any(|e| e.attribute("type") != Some("stop"));
+            let line = if held { " —" } else { "" };
+            format!("{}{number}{}{line}", sign(prefix), sign(suffix))
         };
         let stack: Vec<_> = children(n, "figure").map(figure).collect();
         b.marks.push(mark("figures", stack.join("\n"), true));
@@ -307,6 +390,7 @@ pub fn read(n: Node, b: &mut Bar, staff: usize, time: u32, frames: &mut Vec<(Str
         return;
     }
     let mut words = String::new();
+    let (mut ink, mut enclosed, mut round) = (None, false, false);
     for e in children(n, "direction-type").flat_map(|e| e.children().filter(Node::is_element)) {
         let mut kind = e.tag_name().name();
         let mut line = LineEnd::default();
@@ -315,6 +399,10 @@ pub fn read(n: Node, b: &mut Bar, staff: usize, time: u32, frames: &mut Vec<(Str
         let below = n.attribute("placement").map_or(low, |p| p == "below");
         let s = match kind {
             "words" => {
+                let ring = e.attribute("enclosure").unwrap_or("none");
+                enclosed |= !matches!(ring, "none" | "underline");
+                round |= matches!(ring, "circle" | "oval" | "ellipse");
+                ink = ink.or(musicxml::color(e));
                 words.push(styled(e, false));
                 words.push_str(e.text().unwrap_or(""));
                 continue;
@@ -340,6 +428,39 @@ pub fn read(n: Node, b: &mut Bar, staff: usize, time: u32, frames: &mut Vec<(Str
                 steps.map(place).iter().collect()
             }
             "coda" | "segno" => String::new(),
+            "damp" => "\u{e638}".into(),
+            "damp-all" => "\u{e639}".into(),
+            "eyeglasses" => "\u{ec62}".into(),
+            "symbol" | "other-direction" => other(e),
+            "string-mute" if ty == "off" => "senza sord.".into(),
+            "string-mute" => "con sord.".into(),
+            "scordatura" => scordatura(e),
+            "percussion" => percussion(e),
+            "staff-divide" => match ty {
+                "up" => "↗",
+                "down" => "↘",
+                _ => "↗↘",
+            }
+            .into(),
+            "accordion-registration" => {
+                let middle = text(e, "accordion-middle").parse().unwrap_or(0_u8).min(3);
+                let has = |tag| u8::from(children(e, tag).next().is_some());
+                kind = "accordion";
+                format!("{}{middle}{}", has("accordion-high"), has("accordion-low"))
+            }
+            // The leading and second voices of the Viennese school.
+            "principal-voice" => {
+                line.number = 192 | musicxml::number(e);
+                line.hook = true;
+                kind = "line";
+                match (ty, e.attribute("symbol")) {
+                    ("stop", _) => "stop",
+                    (_, Some("Hauptstimme")) => "H",
+                    (_, Some("Nebenstimme")) => "N",
+                    _ => "",
+                }
+                .into()
+            }
             "metronome" => tempo(e),
             "dynamics" => {
                 let (role, s) = dynamics(e);
@@ -408,12 +529,34 @@ pub fn read(n: Node, b: &mut Bar, staff: usize, time: u32, frames: &mut Vec<(Str
             }
             _ => continue,
         };
+        if matches!(
+            kind,
+            "damp"
+                | "damp-all"
+                | "eyeglasses"
+                | "symbol"
+                | "other-direction"
+                | "string-mute"
+                | "scordatura"
+                | "percussion"
+                | "staff-divide"
+        ) {
+            kind = "words";
+        }
+        if kind == "words" && s.is_empty() {
+            continue;
+        }
         let mark = mark(kind, s, below);
         b.marks.push(Mark { line, ..mark });
     }
     if words.contains(|c| style(c).is_none()) {
         let below = n.attribute("placement") == Some("below");
-        b.marks.push(mark("words", plain(&words), below));
+        let kind = if enclosed { "rehearsal" } else { "words" };
+        b.marks.push(Mark {
+            color: ink,
+            round,
+            ..mark(kind, plain(&words), below)
+        });
     }
 }
 
@@ -567,6 +710,21 @@ impl Page {
                 }
                 "segno" => self.glyph(x - 1., y - 0.6, 0xe047, 1.15, ""),
                 "coda" => self.glyph(x - 1., y - 0.6, 0xe048, 1.15, ""),
+                // A ring in three parts, with a dot for each rank of reeds.
+                "accordion" => {
+                    let y = y - 1.5;
+                    self.ring(x, y, 1.5, 1.5);
+                    for h in [-0.5, 0.5] {
+                        self.line(x - 1.41, y + h, 2.82, 0., 0.13);
+                    }
+                    for (ranks, h) in s.chars().zip([-1., 0., 1.]) {
+                        let count = ranks.to_digit(10).unwrap_or(0);
+                        for k in 0..count {
+                            let dx = (k as f32 - (count - 1) as f32 / 2.) * 0.7;
+                            self.put(x + dx, y + h, Shape::Dot);
+                        }
+                    }
+                }
                 "harp-pedals" => {
                     self.line(x - 3., y - 1., 6., 0., 0.13);
                     self.line(x - 0.4, y - 2., 0., 2., 0.13);
@@ -598,6 +756,14 @@ impl Page {
                         if boxed {
                             let (left, top) = (start - 0.51, y - size - 0.092);
                             let (width, height) = (width * scale + 1., size + 1.01);
+                            if m.round {
+                                let middle = (left + width / 2., top + height / 2.);
+                                let wide = (width * 0.6).max(height / 2.);
+                                self.ring(middle.0, middle.1, wide, height / 2.);
+                                role = self.inline(start, y, &line, size * scale, role);
+                                y += step;
+                                continue;
+                            }
                             for (x, y, dx, dy) in [
                                 (left, top, width, 0.),
                                 (left, top + height, width, 0.),
@@ -616,6 +782,11 @@ impl Page {
                 }
                 // A delayed ornament stands between two notes.
                 _ => self.label(x, y, s, 2.5),
+            }
+            for item in &mut self.items[start..] {
+                if let Shape::Text { color, .. } | Shape::Glyph { color, .. } = &mut item.shape {
+                    *color = m.color.or(*color);
+                }
             }
             sky.include(&self.items[start..]);
         }

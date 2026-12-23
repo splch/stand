@@ -188,6 +188,7 @@ impl Page {
                 size,
                 width: text_width(text, size, self.large_print),
                 role,
+                color: None,
             };
             self.put(x, y, shape);
         }
@@ -271,6 +272,13 @@ impl Page {
             let (x, y) = at(k as f32 / count as f32);
             let (u, v) = at((k as f32 + ink) / count as f32);
             self.line(x, y, u - x, v - y, 0.17);
+        }
+    }
+    pub(super) fn ring(&mut self, x: f32, y: f32, wide: f32, high: f32) {
+        for (u, v) in [(1., 1.), (-1., 1.), (1., -1.), (-1., -1.)] {
+            let (a, b) = (wide * u, high * v);
+            let handles = [(x + a, y + b * 0.55), (x + a * 0.55, y + b)];
+            self.curve([(x + a, y), handles[0], handles[1], (x, y + b)], 6, 1.);
         }
     }
     fn dots(&mut self, x: f32, y: f32, count: usize) {
@@ -1589,9 +1597,16 @@ impl Page {
                 self.glyph(sx - font::STEM * scale / 2., tip, flag, scale, "");
                 over = over.min(tip + font::glyph(flag).2[1] * scale - 0.35);
             }
+            let spread = |x: f32| match a.1.fan {
+                None => 1.,
+                Some(true) => (x - start) / span.max(1.),
+                Some(false) => 1. - (x - start) / span.max(1.),
+            };
             for (level, dx) in beams(group, i, |(m, a)| m.x(a)) {
-                let y = tip - dir * (font::BEAM / 2. + level * 0.88) * scale;
-                self.line(sx, y, dx, dx * slope, font::BEAM * scale);
+                let drop = |x| dir * (font::BEAM / 2. + level * 0.88 * spread(x)) * scale;
+                let y = tip - drop(x);
+                let rise = tip + dx * slope - drop(x + dx) - y;
+                self.line(sx, y, dx, rise, font::BEAM * scale);
             }
             if let Some((_, next)) = group.get(i + 1).filter(|_| !n.grace) {
                 let more = (n.value.min(next.value) - 3).max(0) as f32;
@@ -1680,7 +1695,7 @@ impl Page {
                     let y = beam.unwrap_or(0.).min(0.) - 0.42;
                     self.glyph(x + width / 2. + spacing::PAUSE_GAP, y, g, 1., "");
                 }
-                0xe4c1 | 0xe662 | 0xe665 => {
+                0xe4c1 | 0xe4c5 | 0xe4c7 | 0xe662 | 0xe665 => {
                     let tip = stem_tip.unwrap_or(height).max(edges[1]);
                     self.glyph(x - wide / 2., low.max(tip).max(height) + 0.99, g, 1., "");
                     carry.signs.push((from..from + 1, true, false));

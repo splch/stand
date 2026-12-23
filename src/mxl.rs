@@ -6,7 +6,7 @@ const LIMIT: usize = 1 << 28;
 /// Read the MusicXML text from the bytes of a plain or compressed (`.mxl`) file.
 pub fn decode(bytes: Vec<u8>) -> Result<String, String> {
     if !bytes.starts_with(b"PK") {
-        return String::from_utf8(bytes).map_err(|e| e.to_string());
+        return Ok(characters(bytes));
     }
     let container = entry(&bytes, "META-INF/container.xml")?;
     let options = ParsingOptions {
@@ -17,6 +17,33 @@ pub fn decode(bytes: Vec<u8>) -> Result<String, String> {
     let mut nodes = container.descendants();
     let score = nodes.find_map(|n| n.attribute("full-path"));
     entry(&bytes, score.ok_or("no score in the MXL container")?)
+}
+
+// Read UTF-8, UTF-16 with a byte order mark, or the Latin alphabet a file declares.
+// Bytes that fit none become U+FFFD, which the score reports as a repair.
+fn characters(bytes: Vec<u8>) -> String {
+    let wide = |join: fn([u8; 2]) -> u16| {
+        let units = bytes[2..].as_chunks().0.iter().map(|&b| join(b));
+        String::from_utf16_lossy(&units.collect::<Vec<_>>())
+    };
+    match bytes.as_slice() {
+        [0xff, 0xfe, ..] => return wide(u16::from_le_bytes),
+        [0xfe, 0xff, ..] => return wide(u16::from_be_bytes),
+        _ => (),
+    }
+    String::from_utf8(bytes).unwrap_or_else(|e| {
+        let bytes = e.as_bytes();
+        let head = String::from_utf8_lossy(&bytes[..bytes.len().min(200)]).to_lowercase();
+        let declared = head.split("?>").next().unwrap_or("");
+        if ["iso-8859-1", "windows-1252", "latin1"]
+            .iter()
+            .any(|s| declared.contains(s))
+        {
+            bytes.iter().map(|&b| char::from(b)).collect()
+        } else {
+            String::from_utf8_lossy(bytes).into_owned()
+        }
+    })
 }
 
 fn number<const N: usize>(bytes: &[u8], at: usize) -> Option<usize> {
@@ -48,5 +75,5 @@ fn entry(zip: &[u8], name: &str) -> Result<String, String> {
             .map_err(|e| format!("'{name}': {e}"))?,
         _ => return Err(format!("'{name}' uses an unsupported compression method")),
     };
-    String::from_utf8(bytes).map_err(|e| e.to_string())
+    Ok(characters(bytes))
 }

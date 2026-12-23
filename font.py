@@ -55,6 +55,8 @@ def master():
         (0xE26D, "accidentalBracketRight", "accidentalBracketLeft", turned),
         (0xE4A1, "articAccentBelow", "articAccentAbove", (1, 0, 0, 1, 0)),
         (0xE4C1, "fermataBelow", "fermataAbove", across),
+        (0xE4C5, "fermataShortBelow", "fermataShortAbove", across),
+        (0xE4C7, "fermataLongBelow", "fermataLongAbove", across),
         (0xE568, "ornamentTurnInverted", "ornamentTurn", across),
         (0xE56A, "ornamentTurnUp", "ornamentTurn", (0, 1, -1, 0, 0.4)),
         (0xE56B, "ornamentTurnUpS", "ornamentTurn", (0, 1, 1, 0, 0)),

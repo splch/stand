@@ -102,6 +102,8 @@ struct Mark {
     nashville: Option<String>,
     below: bool,
     line: LineEnd,
+    color: Option<u32>,
+    round: bool, // a ring around the words, not a box
 }
 
 // Set one end of a line apart from others of its kind.
@@ -190,6 +192,7 @@ struct Note {
     cue: bool,
     spans: Vec<Span>,
     polyphonic: bool,
+    fan: Option<bool>, // beams that spread as the notes speed up, or close as they slow
     tremolo: u8,
     tremolo_start: Option<bool>, // one end of a two-note tremolo
     arpeggio: Option<Arpeggio>,
@@ -297,6 +300,8 @@ pub enum Shape {
         size: f32,
         width: f32,
         role: &'static str,
+        /// Red, green and blue bytes.
+        color: Option<u32>,
     },
     Dot,
 }

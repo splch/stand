@@ -249,7 +249,28 @@ pub fn effects(n: Node, b: &mut Bar, staff: usize, time: u32) {
                 b.mark(staff, time, "fingering", &text, below);
                 continue;
             }
-            "other-technical" | "pluck" => e.text().unwrap_or(""),
+            "pluck" => e.text().unwrap_or(""),
+            "other-technical" | "other-articulation" | "other-ornament" | "handbell" => {
+                add(b, staff, time, &marks::other(e));
+                continue;
+            }
+            "hole" => match musicxml::text(e, "hole-closed") {
+                "no" => "○",
+                "half" => "◐",
+                _ => "●",
+            },
+            "arrow" => match musicxml::text(e, "arrow-direction") {
+                "left" => "←",
+                "right" => "→",
+                "down" => "↓",
+                "northwest" => "↖",
+                "northeast" => "↗",
+                "southeast" => "↘",
+                "southwest" => "↙",
+                "left right" => "↔",
+                "up down" => "↕",
+                _ => "↑",
+            },
             "artificial" if tab => "A.H.",
             "tremolo" if tab => match e.text() {
                 Some("1") => "/",

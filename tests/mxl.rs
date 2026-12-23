@@ -1,4 +1,4 @@
-use stand_engraver::decode;
+use stand_engraver::{Score, decode};
 
 const CONTAINER: &str =
     r#"<container><rootfiles><rootfile full-path="score.xml"/></rootfiles></container>"#;
@@ -59,4 +59,21 @@ fn a_damaged_archive_does_not_panic() {
         damaged[i] ^= 0xff;
         let _ = decode(damaged);
     }
+}
+
+#[test]
+fn text_in_other_encodings_is_read() {
+    let wide = |s: &str, order: fn(u16) -> [u8; 2]| {
+        let units = "\u{feff}".encode_utf16().chain(s.encode_utf16());
+        units.flat_map(order).collect::<Vec<u8>>()
+    };
+    let text = "<a>é𝄞</a>";
+    assert_eq!(decode(wide(text, u16::to_le_bytes)).unwrap(), text);
+    assert_eq!(decode(wide(text, u16::to_be_bytes)).unwrap(), text);
+    let latin = b"<?xml version='1.0' encoding='ISO-8859-1'?><a>\xe9</a>";
+    assert!(decode(latin.to_vec()).unwrap().ends_with("<a>é</a>"));
+    let score = b"<score-partwise><!-- \xff --><part><measure/></part></score-partwise>";
+    let xml = decode(score.to_vec()).unwrap();
+    assert_eq!(Score::parse(&xml).unwrap().warnings.len(), 1);
+    assert!(Score::parse_strict(&xml).is_err());
 }

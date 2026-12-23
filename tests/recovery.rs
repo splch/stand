@@ -16,6 +16,7 @@ fn repair_is_independent_of_musicxml() {
         ("<a><b>one<b>two</b></a>", "<a><b>one</b><b>two</b></a>"),
         ("<a note='A & B > C'/>", "<a note='A &amp; B > C'/>"),
         ("<a xmlns:t='u'><t:b>π", "<a xmlns:t='u'><t:b>π</t:b></a>"),
+        ("<a><b>x</b><c d='e", "<a><b>x</b></a>"),
     ] {
         assert_eq!(repair_xml(broken).unwrap(), expected);
     }
@@ -42,7 +43,6 @@ fn rejects_ambiguous_or_excessive_repairs() {
         "<a x='broken/>",
         "<a><!--",
         "<a/><b/>",
-        "<a><b></",
         "<!DOCTYPE a [<!ENTITY e 'data'>]><a>&e;",
         &"<a>".repeat(257),
         &format!("<a>{}</a>", "& ".repeat(257)),
@@ -105,4 +105,39 @@ fn infers_a_missing_duration_from_the_note_value() {
         assert_eq!(svg(score), clean);
     }
     assert_ne!(svg(Score::parse_strict(&score("")).unwrap()), clean);
+}
+
+#[test]
+fn a_part_that_ends_early_leaves_empty_bars() {
+    let part = |bars| {
+        let bar = "<measure><note><rest/><duration>1</duration></note></measure>";
+        format!("<part>{}</part>", bar.repeat(bars))
+    };
+    for (first, second) in [(3, 1), (1, 3)] {
+        let xml = format!(
+            "<score-partwise>{}{}</score-partwise>",
+            part(first),
+            part(second)
+        );
+        assert!(Score::parse_strict(&xml).is_err());
+        let score = Score::parse(&xml).unwrap();
+        assert_eq!(score.warnings.len(), 1);
+        assert_eq!(score.excerpt(64., 3).bars.len(), 3);
+    }
+}
+
+#[test]
+fn an_unsupported_alteration_moves_to_the_nearest_quarter_tone() {
+    let sharps = |alter: &str| {
+        let pitch = format!("<step>C</step><alter>{alter}</alter><octave>5</octave>");
+        let xml = wrap(&format!(
+            "<note><pitch>{pitch}</pitch><duration>1</duration></note>"
+        ));
+        let score = Score::parse(&xml).unwrap();
+        assert_eq!(score.warnings.len(), 1);
+        let page = score.excerpt(64., 1);
+        assert_eq!(glyphs(&page, 0xe0a4).count(), 1);
+        glyphs(&page, 0xe262).count()
+    };
+    assert_eq!([sharps("0.2"), sharps("0.9")], [0, 1]);
 }

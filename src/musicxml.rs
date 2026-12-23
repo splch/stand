@@ -135,7 +135,7 @@ pub(super) fn stroke(n: Node, default: Stroke) -> Stroke {
     }
 }
 
-fn color(n: Node) -> Option<u32> {
+pub(super) fn color(n: Node) -> Option<u32> {
     let s = n.attribute("color")?.strip_prefix('#')?;
     let rgb = u32::from_str_radix(s.get(s.len().checked_sub(6)?..)?, 16);
     rgb.ok().filter(|&c| c != 0)
@@ -179,7 +179,7 @@ const SIGNS: &[(&str, u16)] = &[
     ("double-tongue", 0xe5f0), ("triple-tongue", 0xe5f2), ("vertical-turn", 0xe56a),
     ("inverted-vertical-turn", 0xe56b), ("shake", 0xe56e), ("haydn", 0xe56f),
     ("schleifer", 0xe587), ("half-muted", 0xe5e6), ("fingernails", 0xe636), ("golpe", 0xe842),
-    ("heel", 0xe661), ("toe", 0xe664), ("fermata", 0xe4c0), ("scoop", 0xe5d0), ("doit", 0xe5d5),
+    ("heel", 0xe661), ("toe", 0xe664), ("fermata", 0xe4c0), ("harmon-mute", 0xe5e8), ("scoop", 0xe5d0), ("doit", 0xe5d5),
     ("falloff", 0xe5d7), ("plop", 0xe5e0), ("flip", 0xe5e1), ("smear", 0xe5e2),
     ("brass-bend", 0xe5e3),
 ];
@@ -225,6 +225,11 @@ impl Note {
             },
             stemless: stem == "none",
             beams: beams(if has(n, "beam") { n } else { first }),
+            fan: children(first, "beam").find_map(|e| match e.attribute("fan") {
+                Some("accel") => Some(true),
+                Some("rit") => Some(false),
+                _ => None,
+            }),
             dots,
             grace: grace.is_some(),
             cue: has(first, "cue") || kind.is_some_and(|t| t.attribute("size") == Some("cue")),
@@ -241,7 +246,21 @@ impl Note {
                 continue;
             };
             match tag {
-                "fermata" if e.attribute("type") == Some("inverted") => code = 0xe4c1,
+                "fermata" => {
+                    code += match e.text() {
+                        Some("angled") => 4,
+                        Some("square") => 6,
+                        _ => 0,
+                    };
+                    code += u16::from(e.attribute("type") == Some("inverted"));
+                }
+                "harmon-mute" => {
+                    code += match text(e, "harmon-closed") {
+                        "half" => 1,
+                        "no" => 3,
+                        _ => 0,
+                    }
+                }
                 "heel" | "toe" if side(e) == Some(1.) => code += 1,
                 // A diamond head already marks where to touch the string.
                 "harmonic" if has(e, "touching-pitch") => continue,
@@ -529,6 +548,13 @@ impl<'a, 'input> Part<'a, 'input> {
         (id, false)
     }
 
+    // Carry the staves into a bar.
+    fn enter(&self, b: &mut Bar) {
+        b.staves.extend(&self.staves);
+        let octaves = self.octaves.iter().zip(self.offset..);
+        b.octaves.extend(octaves.map(|(&y, staff)| (staff, 0, y)));
+    }
+
     fn measure(
         &mut self,
         m: Node<'a, 'input>,
@@ -542,9 +568,7 @@ impl<'a, 'input> Part<'a, 'input> {
         // A stop waits for its start within one bar. A tie reaches at most the next bar.
         self.open
             .retain(|o| o.start && (!matches!(o.curve, Curve::Tie(_)) || o.at.0 + 1 == self.bar));
-        b.staves.extend(&self.staves);
-        let octaves = self.octaves.iter().zip(self.offset..);
-        b.octaves.extend(octaves.map(|(&y, staff)| (staff, 0, y)));
+        self.enter(b);
         for n in m.children().filter(Node::is_element) {
             let dt = self.duration(n)?;
             if !dt.is_finite() {
@@ -701,7 +725,7 @@ impl<'a, 'input> Part<'a, 'input> {
                         s.strings = lines.clamp(2, 12).max(self.strings);
                         s.clef = if lines <= 4 { 0xe06e } else { 0xe06d };
                     }
-                    Some(lines) => s.lines = lines.clamp(1, 5),
+                    Some(lines) => s.lines = lines.clamp(1, 12),
                     None => (),
                 }
                 if let Some(size) = parsed::<f32>(d, "staff-size") {
@@ -875,7 +899,7 @@ impl<'a, 'input> Part<'a, 'input> {
             let instrument = children(n, "instrument").next();
             let key = instrument.and_then(|c| self.drums.get(c.attribute("id")?));
             let mut h = tab::unpitched(n, key.copied());
-            if staff.lines < 5 {
+            if staff.lines != 5 {
                 h.y = (h.y - 2. + staff.height() / 2.).clamp(0., staff.height());
             }
             h
@@ -938,7 +962,14 @@ impl<'a, 'input> Part<'a, 'input> {
             }
             self.repair(&defect)?;
         }
-        let alter = alteration(text(n, "alter"))?;
+        let written = text(n, "alter");
+        let alter = match (alteration(written), written.parse::<f32>()) {
+            (Err(defect), Ok(near)) if near.is_finite() => {
+                self.repair(&format!("{defect} '{written}'"))?;
+                (near * 2.).round().clamp(-4., 4.) as i8
+            }
+            (alter, _) => alter?,
+        };
         let pitch = Pitch {
             step,
             octave,
@@ -1016,7 +1047,14 @@ impl Score {
 
     fn read(xml: &str, recover: bool) -> Result<Self, String> {
         let mut reader = repair::Reader::default();
-        let (doc, warnings) = reader.parse(xml, recover)?;
+        let (doc, mut warnings) = reader.parse(xml, recover)?;
+        if xml.contains('\u{fffd}') {
+            let defect = "characters in an unknown encoding";
+            warnings.push(defect.into());
+            if !recover {
+                return Err(defect.into());
+            }
+        }
         let root = doc.root_element();
         if !root.has_tag_name("score-partwise") {
             return Err("expected score-partwise".into());
@@ -1053,6 +1091,9 @@ impl Score {
         };
         let mut pairs = BTreeMap::new();
         let mut parts = BTreeMap::new();
+        let lengths = children(root, "part").map(|part| children(part, "measure").count());
+        let length = lengths.max().unwrap_or(0);
+        score.bars.resize_with(length, Bar::default);
         for (p, part) in children(root, "part").enumerate() {
             let offset = score.names.len();
             let count = if recover && !has(part, "staves") && two_staves(part) {
@@ -1084,10 +1125,7 @@ impl Score {
             let log = recover.then_some(&mut score.warnings);
             let mut state = Part::new(p + 1, part, name, offset, count, log);
             for (i, m) in children(part, "measure").enumerate() {
-                if p == 0 {
-                    score.bars.push(Bar::default());
-                }
-                let b = score.bars.get_mut(i).ok_or("unequal parts")?;
+                let b = &mut score.bars[i];
                 b.ids.push(match m.attribute("id") {
                     Some(id) => id.into(),
                     None => format!("p{p}m{i}"),
@@ -1103,8 +1141,13 @@ impl Score {
                 state.measure(m, b, &mut score.frames)?;
                 b.staves[offset].paired |= paired;
             }
-            if state.bar != score.bars.len() {
-                return Err("unequal parts".into());
+            // Leave the bars that a part lacks empty.
+            if state.bar < length {
+                state.repair("the part ends before the others")?;
+                for b in &mut score.bars[state.bar..] {
+                    state.enter(b);
+                    b.styles.extend(&state.styles);
+                }
             }
             pairs.append(&mut state.pairs);
         }

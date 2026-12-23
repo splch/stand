@@ -953,3 +953,107 @@ fn tremolo_strokes_clear_heads_flags_and_meters() {
         }
     }
 }
+
+#[test]
+fn boxed_and_colored_words_keep_their_look() {
+    let page = |attribute: &str| {
+        let words = direction(&format!("<words {attribute}>dolce</words>"));
+        bars(&[&(words + &note("C5", 4, ""))])
+    };
+    let lines = |attribute| strokes(&page(attribute)).count();
+    let plain = lines("");
+    assert_eq!(lines(r#"enclosure="rectangle""#), plain + 4);
+    assert!(lines(r#"enclosure="circle""#) > plain + 8);
+    assert!(
+        page(r##"color="#C00000""##)
+            .svg()
+            .contains(r##"fill="#c00000""##)
+    );
+}
+
+#[test]
+fn feathered_beams_meet_at_one_end() {
+    let page = |fan: &str| {
+        let note = |k: usize| {
+            let beam = ["begin", "continue", "continue", "end"][k];
+            let beams = [1, 2, 3].map(|i| format!(r#"<beam number="{i}" {fan}>{beam}</beam>"#));
+            valued("32nd", &beams.concat())
+        };
+        bars(&[&(0..4).map(note).collect::<String>()])
+    };
+    // How far apart the outer beams start and end.
+    let spread = |p: &Page| {
+        let beams: Vec<_> = strokes(p).filter(|s| s.1 > 1. && s.3 > 0.5).collect();
+        let reach = |ys: Vec<f32>| {
+            let least = ys.iter().copied().fold(f32::MAX, f32::min);
+            ys.into_iter().fold(f32::MIN, f32::max) - least
+        };
+        let first = beams[..3].iter().map(|s| s.0.y).collect();
+        let last = beams[beams.len() - 3..]
+            .iter()
+            .map(|s| s.0.y + s.2)
+            .collect();
+        (reach(first), reach(last))
+    };
+    let (even, end) = spread(&page(""));
+    assert!(even > 1. && (even - end).abs() < 0.01);
+    let (start, end) = spread(&page(r#"fan="accel""#));
+    assert!(start < 0.01 && (end - even).abs() < 0.01);
+    let (start, end) = spread(&page(r#"fan="rit""#));
+    assert!((start - even).abs() < 0.01 && end < 0.01);
+}
+
+#[test]
+fn rare_directions_and_techniques_are_drawn() {
+    let c = note("C5", 4, "");
+    let blank = bars(&[&c]).items.len();
+    for sign in [
+        "<damp/>",
+        "<damp-all/>",
+        "<eyeglasses/>",
+        "<symbol>coda</symbol>",
+        "<other-direction>x</other-direction>",
+        r#"<string-mute type="on"/>"#,
+        r#"<staff-divide type="down"/>"#,
+        r#"<scordatura><accord string="6"><tuning-step>D</tuning-step></accord></scordatura>"#,
+        "<percussion><membrane>snare drum</membrane></percussion>",
+        "<accordion-registration><accordion-high/></accordion-registration>",
+        r#"<principal-voice type="start" symbol="Hauptstimme"/>"#,
+    ] {
+        assert!(
+            bars(&[&(direction(sign) + &c)]).items.len() > blank,
+            "{sign}"
+        );
+    }
+    for sign in [
+        "<fermata>angled</fermata>",
+        "<fermata>square</fermata>",
+        "<technical><hole><hole-closed>half</hole-closed></hole></technical>",
+        "<technical><arrow><arrow-direction>up</arrow-direction></arrow></technical>",
+        "<technical><handbell>damp</handbell></technical>",
+        "<technical><harmon-mute><harmon-closed>no</harmon-closed></harmon-mute></technical>",
+        "<articulations><other-articulation>x</other-articulation></articulations>",
+    ] {
+        let c = note("C5", 4, &format!("<notations>{sign}</notations>"));
+        assert!(bars(&[&c]).items.len() > blank, "{sign}");
+    }
+}
+
+#[test]
+fn swing_shows_its_note_groups() {
+    let of = |kind: &str, more: &str| {
+        format!("<metronome-note><metronome-type>{kind}</metronome-type>{more}</metronome-note>")
+    };
+    let beam = |s| of("eighth", &format!("<metronome-beam>{s}</metronome-beam>"));
+    let triplet =
+        r#"<metronome-tuplet type="stop"><actual-notes>3</actual-notes></metronome-tuplet>"#;
+    let (long, short) = (of("quarter", ""), of("eighth", triplet));
+    let relation = "<metronome-relation>equals</metronome-relation>";
+    let swing = beam("begin") + &beam("end") + relation + &long + &short;
+    let mark = direction(&format!("<metronome>{swing}</metronome>"));
+    let p = bars(&[&(mark + &note("C5", 4, ""))]);
+    for code in [0x266b, 0xeca5, 0xeca7] {
+        assert_eq!(glyphs(&p, code).count(), 1, "{code:x}");
+    }
+    find(&p, "³");
+}
