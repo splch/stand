@@ -202,6 +202,7 @@ struct Note {
     rest_y: Option<f32>,
     grace_slash: bool,
     dx: f32,
+    dots_dx: f32, // past the heads of another voice
 }
 
 #[derive(Clone, Default)]

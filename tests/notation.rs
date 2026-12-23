@@ -32,11 +32,11 @@ fn reflow_keeps_written_bars_chords_and_ties() {
     ]
     .concat();
     let measure = |i| format!(r#"<measure id="m{i}">{body}</measure>"#);
-    let music = part(&(0..12).map(measure).collect::<String>());
+    let music = part(&(0..36).map(measure).collect::<String>());
     let pages = music.layout(36., 24.);
     assert!(pages.len() > music.layout(100., 140.).len());
     let ids = pages.iter().flat_map(|p| &p.bars).flat_map(|b| &b.ids);
-    assert!(ids.eq(&(0..12).map(|i| format!("m{i}")).collect::<Vec<_>>()));
+    assert!(ids.eq(&(0..36).map(|i| format!("m{i}")).collect::<Vec<_>>()));
     for page in pages {
         let xs = |key| -> Vec<_> {
             let named = |i: &&Item| matches!(&i.shape, Shape::Glyph { id, .. } if id == key);
@@ -785,7 +785,7 @@ fn full_pages_spread_their_systems() {
     let bar = note("C5", 4, "");
     let layout = |bars| part(&measures(&vec![&bar[..]; bars])).layout(100., 140.);
     let gap = |p: &Page| p.systems[1].0 - p.systems[0].1;
-    let pages = layout(600);
+    let pages = layout(900);
     let end = pages[0].systems.last().unwrap().1;
     assert!((138.9..=139.01).contains(&end));
     // Printers cannot reach the edge of the paper.
@@ -818,6 +818,28 @@ fn a_tall_brace_stays_off_the_staves() {
     let p = bars(&[&[GRAND, &low, BACK, &high].concat()]);
     let [_, top, right, bottom] = glyphs(&p, 0xe000).next().unwrap().bounds();
     assert!(bottom - top > 24. && right < p.bars[0].x);
+}
+
+#[test]
+fn a_stem_never_runs_through_another_voice() {
+    let voice = |pitch: &str, stem: &str, dot: &str, voice: u8| {
+        note(
+            pitch,
+            2,
+            &format!("<voice>{voice}</voice>{dot}<stem>{stem}</stem>"),
+        )
+    };
+    let back = "<backup><duration>2</duration></backup>";
+    let apart = |up: &str, down: &str, dot| {
+        let body = [&voice(up, "up", "", 1), back, &voice(down, "down", dot, 2)].concat();
+        let page = bars(&[&body]);
+        let x: Vec<f32> = glyphs(&page, 0xe0a3).map(|i| i.x).collect();
+        x[0] - x[1]
+    };
+    assert_eq!(apart("C5", "E4", ""), 0.);
+    assert!(apart("E4", "C5", "") > 1.);
+    // The dotted voice goes to the right, to keep its dot beside it.
+    assert!(apart("E4", "C5", "<dot/>") < -1.);
 }
 
 #[test]

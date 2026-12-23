@@ -51,7 +51,13 @@ impl Note {
     }
     // Grace notes at the same beat occupy separate horizontal slots.
     fn cluster_key(&self) -> (usize, u32, i32) {
-        (self.staff, self.time, self.dx as i32)
+        let slot = if self.grace { self.dx as i32 } else { 0 };
+        (self.staff, self.time, slot)
+    }
+    // The heights of its lowest and highest heads.
+    fn reach(&self) -> (f32, f32) {
+        let ys = self.heads.iter().map(|h| h.y);
+        ys.fold((f32::MIN, f32::MAX), |r, y| (r.0.max(y), r.1.min(y)))
     }
 
     fn stem_up(&self, height: f32) -> bool {
@@ -177,14 +183,44 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
             *shift -= 2.3;
             n.dx = *shift;
         }
-        let mut columns = BTreeMap::new();
-        let mut frets = BTreeMap::new();
+        // The lowest head on an up stem, the highest on a down stem, and the most dots on each.
+        let mut sides = BTreeMap::new();
         for n in &mut b.notes {
             let vs = &voices[&n.staff];
             if vs.len() > 1 {
                 n.polyphonic = true;
                 n.stem.get_or_insert(vs.first() == Some(&n.voice));
             }
+            if vs.len() > 1 && !n.grace && b.staves[n.staff].strings == 0 {
+                let side = sides.entry((n.staff, n.time));
+                let (low, high, dots) = side.or_insert((f32::MIN, f32::MAX, [0; 2]));
+                let up = n.stem == Some(true);
+                match up {
+                    true => *low = low.max(n.reach().0),
+                    false => *high = high.min(n.reach().1),
+                }
+                dots[usize::from(up)] = n.dots.max(dots[usize::from(up)]);
+            }
+        }
+        // A stem never runs through another voice: move one voice aside, and its dots past both.
+        for n in b
+            .notes
+            .iter_mut()
+            .filter(|n| !n.grace && !n.heads.is_empty())
+        {
+            let Some((low, high, dots)) = sides.get(&(n.staff, n.time)) else {
+                continue;
+            };
+            if low > high {
+                let width = font::glyph(head(n.value)).0 + font::STEM;
+                let right = (n.stem == Some(true)) == (dots[1] >= dots[0]);
+                let room = if right { &mut n.dx } else { &mut n.dots_dx };
+                *room = width;
+            }
+        }
+        let mut columns = BTreeMap::new();
+        let mut frets = BTreeMap::new();
+        for n in &mut b.notes {
             let cluster: &mut Cluster = columns.entry(n.cluster_key()).or_default();
             if cluster.heads.len() + n.heads.len() > 64 {
                 return Err("too many simultaneous notes".into());
@@ -197,6 +233,7 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
             let scale = n.scale();
             let half = font::glyph(head(n.value)).0 * scale / 2.;
             let dir = if up { 1. } else { -1. };
+            let aside = if n.grace { 0. } else { n.dx };
             for h in &mut n.heads {
                 let half = half + h.enclosures(scale).0;
                 if let Some(label) = &h.fret {
@@ -210,13 +247,13 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
                 // Neighboring heads overlap by the width of a stem, level heads don't.
                 while let Some(&(x, y, w)) = cluster.heads.iter().find(|&&(x, y, w)| {
                     (h.y - y).abs() < 1.
-                        && (h.dx - x).abs() < half + w - (font::STEM + 0.02) * scale
+                        && (aside + h.dx - x).abs() < half + w - (font::STEM + 0.02) * scale
                 }) {
                     let lap = if h.y == y { -0.1 } else { font::STEM };
-                    h.dx = x + dir * (half + w - lap * scale);
+                    h.dx = x - aside + dir * (half + w - lap * scale);
                 }
-                cluster.heads.push((h.dx, h.y, half));
-                cluster.left = cluster.left.min(h.dx - half);
+                cluster.heads.push((aside + h.dx, h.y, half));
+                cluster.left = cluster.left.min(aside + h.dx - half);
             }
         }
         // Place accidentals after all voices have placed their heads.
@@ -225,7 +262,8 @@ pub fn prepare(bars: &mut Vec<Bar>) -> Result<(), String> {
             let cluster = columns.get_mut(&n.cluster_key()).unwrap();
             for h in &mut n.heads {
                 let Some(code) = h.accidental else { continue };
-                h.accidental_x = cluster.accidental(code, h.y, scale, h.enclosures(scale).1);
+                let x = cluster.accidental(code, h.y, scale, h.enclosures(scale).1);
+                h.accidental_x = if n.grace { x } else { x - n.dx };
             }
         }
         // Move grace notes clear of the next note's accidentals.
@@ -370,7 +408,9 @@ impl Bar {
                 && staff.strings == 0
             {
                 let up = n.stem_up(staff.height());
-                *r = r.max(stem_x(up) - font::STEM / 2. + font::glyph(n.flag(up)).2[2] + 0.063);
+                *r = r.max(
+                    n.dx + stem_x(up) - font::STEM / 2. + font::glyph(n.flag(up)).2[2] + 0.063,
+                );
             }
             if n.strokes() > 0 && staff.strings == 0 {
                 let stem = if n.has_stem() {
@@ -620,8 +660,8 @@ pub fn breaks(
             } else {
                 tension * if tension < 0. { 3.68 } else { 1. }
             };
-            // The file's own lines split only where they must.
-            let line = if file { 1e3 } else { 0. };
+            // Every line takes paper. The file's own lines split only where they must.
+            let line = if file { 1e3 } else { 4. };
             let end = if bars[j].end.is_empty() { 6.48 } else { 0. };
             let score = cost[j + 1] + line + bad.abs().powi(3) + end;
             if score < cost[i] {

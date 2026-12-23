@@ -1487,7 +1487,7 @@ impl Page {
                 self.enclose(cx - half, cx + half, h.y, 0xe26a, scale);
             }
             let raise = if h.y.fract() == 0. { 0.5 } else { 0. };
-            self.dots(x + end + width / 2., h.y - raise, n.dots);
+            self.dots(x + end + n.dots_dx + width / 2., h.y - raise, n.dots);
             if let Some(tie) = h.tie.1
                 && let Some((from, y, r)) = carry.close(tie, cx - half, h.y - 0.39)
             {
