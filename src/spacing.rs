@@ -450,6 +450,9 @@ impl Bar {
             }
             let scale = n.scale();
             let rest = n.heads.is_empty();
+            let up = n.stem_up(staff.height());
+            let beamed = n.beams[0] != Beam::None;
+            let flagged = n.has_stem() && n.value >= 3 && !beamed;
             let half = font::glyph(if rest { n.rest() } else { head(n.value) }).0 * scale / 2.;
             if rest {
                 let room = half + 0.073;
@@ -493,12 +496,10 @@ impl Bar {
                     ink(h.y.min(edge), h.y.max(edge), 0., end + x);
                 }
                 if n.has_stem() {
-                    let up = n.stem_up(staff.height());
-                    let beamed = n.beams[0] != Beam::None;
                     // A beam can be any height above its lowest notes.
                     let length = if beamed { 12. } else { 3.5 };
                     let end = if up { h.y - length } else { h.y + length };
-                    let flag = if n.value >= 3 && !beamed { 1. } else { 0. };
+                    let flag = if flagged { 1. } else { 0. };
                     ink(h.y.min(end), h.y.max(end), 0., x + stem_x(up) + flag);
                 }
                 if let Some(code) = h.accidental {
@@ -507,24 +508,12 @@ impl Bar {
                     ink(top, bottom, reach + ACCIDENTAL_ROOM, 0.);
                 }
             }
-            if n.has_stem()
-                && n.value >= 3
-                && n.beams[0] == Beam::None
-                && !n.grace
-                && staff.strings == 0
-            {
-                let up = n.stem_up(staff.height());
-                *r = r.max(
-                    n.dx + stem_x(up) - font::STEM / 2. + font::glyph(n.flag(up)).2[2] + 0.041,
-                );
+            if flagged && !n.grace && staff.strings == 0 {
+                let [_, _, flag, _] = font::glyph(n.flag(up)).2;
+                *r = r.max(n.dx + stem_x(up) - font::STEM / 2. + flag + 0.041);
             }
             if n.strokes() > 0 && staff.strings == 0 {
-                let stem = if n.has_stem() {
-                    stem_x(n.stem_up(staff.height()))
-                } else {
-                    0.
-                };
-                let stem = n.dx + stem;
+                let stem = n.dx + if n.has_stem() { stem_x(up) } else { 0. };
                 *l = l.max(0.8 + pad - stem);
                 *r = r.max(0.8 + pad + stem);
             }
@@ -547,10 +536,10 @@ impl Bar {
                 }
             }
             for lyric in &n.lyrics {
-                let (l, r) = lyric.room(if large { 1.85 } else { 2.2 }, large);
+                let (l, r) = lyric.room(lyric_size(large), large);
                 widen(n.time, (n.staff, "lyric", lyric.verse), l, r);
             }
-            if n.heads.is_empty() && signed.contains(&n.staff) {
+            if rest && signed.contains(&n.staff) {
                 for k in 64..=68 {
                     widen(n.time, (n.staff, "ink", k), 0., *r - pad);
                 }
@@ -749,6 +738,11 @@ pub fn text_width(s: &str, size: f32, large: bool) -> f32 {
         _ => 0.72,
     };
     size * s.chars().map(em).sum::<f32>() * if large { 1.19 } else { BOLD }
+}
+
+/// The text size of lyrics.
+pub fn lyric_size(large: bool) -> f32 {
+    if large { 1.85 } else { 2.2 }
 }
 
 /// The width of a sung word, which only large print sets bold.

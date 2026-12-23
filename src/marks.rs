@@ -757,20 +757,18 @@ impl Page {
                             let (left, top) = (start - 0.51, y - size - 0.092);
                             let (width, height) = (width * scale + 1., size + 0.91);
                             if m.round {
-                                let middle = (left + width / 2., top + height / 2.);
+                                let (x, y) = (left + width / 2., top + height / 2.);
                                 let wide = (width * 0.6).max(height / 2.);
-                                self.ring(middle.0, middle.1, wide, height / 2.);
-                                role = self.inline(start, y, &line, size * scale, role);
-                                y += step;
-                                continue;
-                            }
-                            for (x, y, dx, dy) in [
-                                (left, top, width, 0.),
-                                (left, top + height, width, 0.),
-                                (left, top, 0., height),
-                                (left + width, top, 0., height),
-                            ] {
-                                self.line(x, y, dx, dy, 0.13);
+                                self.ring(x, y, wide, height / 2.);
+                            } else {
+                                for (x, y, dx, dy) in [
+                                    (left, top, width, 0.),
+                                    (left, top + height, width, 0.),
+                                    (left, top, 0., height),
+                                    (left + width, top, 0., height),
+                                ] {
+                                    self.line(x, y, dx, dy, 0.13);
+                                }
                             }
                         }
                         role = self.inline(start, y, &line, size * scale, role);

@@ -1,5 +1,9 @@
 use stand_engraver::{LayoutOptions, NotationMode::*, Score, Wind};
-use std::{env, fs, io::Read, path::PathBuf};
+use std::{
+    env, fs,
+    io::{self, Read},
+    path::PathBuf,
+};
 
 fn main() -> Result<(), String> {
     let mut args = env::args_os().skip(1).peekable();
@@ -44,7 +48,7 @@ fn main() -> Result<(), String> {
         let mut number = || args.next().and_then(|v| v.into_string().ok()).ok_or(usage);
         let width = number()?.parse().map_err(|_| usage)?;
         excerpt = Some((width, number()?.parse().map_err(|_| usage)?));
-        std::io::stdin().lock().bytes().collect()
+        io::stdin().lock().bytes().collect()
     } else {
         fs::read(source)
     }

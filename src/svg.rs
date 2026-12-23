@@ -15,6 +15,10 @@ fn escape(s: &str) -> String {
         .replace('"', "&quot;")
 }
 
+fn fill(color: Option<u32>) -> String {
+    color.map_or(String::new(), |rgb| format!(r##" fill="#{rgb:06x}""##))
+}
+
 fn when(on: bool, attribute: &str) -> &str {
     if on { attribute } else { "" }
 }
@@ -84,14 +88,13 @@ impl Item {
                 id,
                 color,
             } => {
-                let fill = color.map(|rgb| format!(r##" fill="#{rgb:06x}""##));
                 let head = matches!(code, 0xe0a0..=0xe100 | 0xe1b0..=0xe1bf | 0xe93c..=0xe93d | 0xe95c..=0xe95d | 0xe990);
                 let note = format!(r#" data-note="{}""#, escape(id));
                 format!(
                     r##"<use href="#a{code:X}" transform="translate({x} {y}) scale({:.4} {:.4})"{}{}{}/>"##,
                     across(*code, *scale) * GLYPH_SCALE,
                     scale * GLYPH_SCALE,
-                    fill.unwrap_or_default(),
+                    fill(*color),
                     when(head, r#" class="notehead""#),
                     when(!id.is_empty(), &note)
                 )
@@ -123,7 +126,6 @@ impl Item {
                 role,
                 color,
             } => {
-                let fill = color.map(|rgb| format!(r##" fill="#{rgb:06x}""##));
                 let bold = role.contains("bold");
                 let regular = !large && !bold;
                 // Hold a wider fallback font to the room it has, if the widths are known.
@@ -137,7 +139,7 @@ impl Item {
                 format!(
                     r#"<text x="{x}" y="{y}" font-size="{}" class="{role}"{}{}{}{length} text-anchor="middle">{}</text>"#,
                     q(*size),
-                    fill.unwrap_or_default(),
+                    fill(*color),
                     when(bold, r#" font-weight="bold""#),
                     when(
                         role.contains("italic") || role.contains("implied"),

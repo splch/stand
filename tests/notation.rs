@@ -3,6 +3,8 @@ use common::*;
 use resvg::{tiny_skia, usvg};
 use stand_engraver::{Item, NotationMode, Page, Score, Shape};
 
+const BASS: &str = "<attributes><clef><sign>F</sign></clef></attributes>";
+
 #[test]
 fn guitar_low_e_and_lyric() {
     let clef = "<attributes><clef><sign>G</sign><clef-octave-change>-1</clef-octave-change></clef></attributes>";
@@ -128,8 +130,7 @@ fn cross_staff_chord_aligns_heads() {
 #[test]
 fn mid_measure_clef_precedes_the_new_pitch_position() {
     let c = note("C4", 1, "");
-    let bass = "<attributes><clef><sign>F</sign></clef></attributes>";
-    let p = bars(&[&format!("{c}{bass}{c}")]);
+    let p = bars(&[&format!("{c}{BASS}{c}")]);
     let clef = glyphs(&p, 0xe062).next().unwrap();
     let mut heads = glyphs(&p, 0xe0a4);
     let bottom = p.bars[0].y + p.bars[0].height;
@@ -139,8 +140,7 @@ fn mid_measure_clef_precedes_the_new_pitch_position() {
 
 #[test]
 fn a_chant_clef_stays_on_its_line() {
-    let bass = "<attributes><clef><sign>F</sign></clef></attributes>";
-    let body = format!("{}{bass}{}", note("G4", 1, ""), note("F3", 1, ""));
+    let body = format!("{}{BASS}{}", note("G4", 1, ""), note("F3", 1, ""));
     let p = part(&measures(&[&body])).excerpt_with(58., 1, &view(NotationMode::Chant));
     let clef = glyphs(&p, 0xe902).next().unwrap();
     assert_eq!(clef.y, glyphs(&p, 0xe990).last().unwrap().y);
@@ -303,8 +303,7 @@ fn heights(p: &Page, code: u16) -> Vec<f32> {
 fn clefs_and_octave_shifts_apply_by_time_across_voices() {
     let c = note("C5", 2, "");
     let shift = |ty| direction(&format!(r#"<octave-shift type="{ty}"/>"#));
-    let clef = "<attributes><clef><sign>F</sign></clef></attributes>";
-    for (change, end, distance) in [(clef, "", -6.), (&shift("down"), &shift("stop"), 3.5)] {
+    for (change, end, distance) in [(BASS, "", -6.), (&shift("down"), &shift("stop"), 3.5)] {
         let p = bars(&[&format!("{c}{change}{c}{end}{BACK}{c}{c}")]);
         let y = heights(&p, 0xe0a3);
         assert_eq!((y[0], y[2]), (y[1], y[3]));
@@ -414,8 +413,7 @@ fn text_keeps_every_part() {
 
 #[test]
 fn a_clef_without_a_line_takes_its_usual_one() {
-    let bass = "<attributes><clef><sign>F</sign></clef></attributes>";
-    let p = bars(&[&format!("{bass}{}", note("F3", 4, ""))]);
+    let p = bars(&[&format!("{BASS}{}", note("F3", 4, ""))]);
     assert_eq!(heights(&p, 0xe0a2), [1.]);
 }
 
@@ -512,7 +510,7 @@ fn brackets_join_groups_of_parts() {
             <group-barline>{barline}</group-barline></part-group>{a}{b}<part-group type="stop"/>{c}</part-list>{}</score-partwise>"#,
             parts.concat()
         );
-        stand_engraver::Score::parse(&xml).unwrap().excerpt(58., 1)
+        Score::parse(&xml).unwrap().excerpt(58., 1)
     };
     let (apart, joined) = (page("no"), page("yes"));
     assert_eq!(glyphs(&apart, 0xe003).count(), 1);
@@ -787,8 +785,7 @@ fn a_clef_change_clears_the_signs_beside_it() {
     let clef = "<attributes><clef><sign>G</sign></clef></attributes>";
     let sharp = note("C4", 1, "<accidental>sharp</accidental>");
     let flag = note("C5", 1, "<stem>up</stem>").replace("quarter", "eighth");
-    let bar =
-        format!("{flag}<attributes><clef><sign>F</sign></clef></attributes>{flag}{clef}{sharp}");
+    let bar = format!("{flag}{BASS}{flag}{clef}{sharp}");
     let p = part(&measures(&[&*bar; 12])).layout(100., 140.).remove(0);
     let ink = |code| Vec::from_iter(glyphs(&p, code).map(Item::bounds));
     let clefs = [ink(0xe050), ink(0xe062)].concat();

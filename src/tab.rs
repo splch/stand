@@ -254,12 +254,12 @@ pub fn effects(n: Node, b: &mut Bar, staff: usize, time: u32) {
                 add(b, staff, time, &marks::other(e));
                 continue;
             }
-            "hole" => match musicxml::text(e, "hole-closed") {
+            "hole" => match text(e, "hole-closed") {
                 "no" => "○",
                 "half" => "◐",
                 _ => "●",
             },
-            "arrow" => match musicxml::text(e, "arrow-direction") {
+            "arrow" => match text(e, "arrow-direction") {
                 "left" => "←",
                 "right" => "→",
                 "down" => "↓",

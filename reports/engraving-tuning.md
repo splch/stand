@@ -31,7 +31,7 @@ A mark as near to a neighbor as to its owner counts as a coin toss, and a staff 
 - **From page 2 on, 0.5.0 left only 0.06 spaces above the music.** The top margin was in the search by mistake, and most printers would clip music that high. It is 1.5 spaces again, and out of the search. That costs about 1% more pages.
 - New rules give long rests, measure repeats and tremolo strokes the room they need.
 - Six more searches started from the 0.5.0 values, scattered values and a tighter layout they found. We used one that takes 2.5% less paper than 0.5.0 on the 3,250 scores and loses 0.7% of legibility. The next two lost about 0.8% for each 1% of paper.
-- Equal notes vary more in width: 7.6% within a line, against 6.6% in 0.5.0. That is the least even of the six programs compared in the README.
+- Equal notes vary more in width: 7.6% within a line, against 6.6% in 0.5.0. That made Stand the least even of the six programs compared in the README.
 
 ### Tuned to lead for 0.6.0
 

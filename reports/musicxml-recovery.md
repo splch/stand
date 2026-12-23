@@ -31,7 +31,7 @@ Collection rows count every file. The last row counts each distinct document onc
 
 The public cases held just 203 distinct documents, so two repairs account for all 264 additional files there.
 
-Of the 44 additional scores, 40 used octaves −1 or 10, two omitted the staff count, and two contained unescaped ampersands. Of the 25 that still failed, nine exceeded size or resource limits, eight had unsupported accidentals or alterations, three had octave errors, two lacked TAB strings, two had orphan chords, and one was empty. Stand now prints a rest for a note it can’t read, so fewer may fail today. The corpus has not been rerun since.
+Of the 44 additional scores, 40 used octaves −1 or 10, two omitted the staff count, and two contained unescaped ampersands. Of the 25 that still failed, nine exceeded size or resource limits, eight had unsupported accidentals or alterations, three had octave errors, two lacked TAB strings, two had orphan chords, and one was empty. Stand now drops a note it can’t read and carries on, so fewer may fail today. The corpus has not been rerun since.
 
 These counts cannot establish musical accuracy.
 
@@ -64,4 +64,4 @@ Rebuilding the missing value from type, dots, and divisions restored all 60 SVGs
 - [CSS](https://www.w3.org/TR/css-syntax-3/#error-handling) skips a bad declaration and resumes at a boundary. Stand likewise isolates a bad mark when its note is intact.
 - [qpdf](https://qpdf.readthedocs.io/en/stable/cli.html#option-show-xref) rebuilds PDF cross-references from surviving objects. Stand rebuilds missing values from evidence in the file.
 - [MuseScore Studio](https://github.com/musescore/MuseScore/blob/v4.6.0/src/importexport/musicxml/internal/musicxml/import/importmusicxmlnoteduration.cpp#L117-L175) compares timing with the printed value case by case.
-- [OpenSheetMusicDisplay](https://github.com/opensheetmusicdisplay/opensheetmusicdisplay/blob/84f896a17d2613094b4d1ff6a082d1ab39ebe9e3/src/MusicalScore/ScoreIO/InstrumentReader.ts#L584-L703) advances past a failed note by its duration. Stand leaves a rest, so later notes stay aligned.
+- [OpenSheetMusicDisplay](https://github.com/opensheetmusicdisplay/opensheetmusicdisplay/blob/84f896a17d2613094b4d1ff6a082d1ab39ebe9e3/src/MusicalScore/ScoreIO/InstrumentReader.ts#L584-L703) advances past a failed note by its duration. Stand does the same, usually leaving a rest, so later notes stay aligned.

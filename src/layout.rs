@@ -488,9 +488,9 @@ impl Page {
                 }
                 "brace" => self.glyph(x - 0.42, bottom, 0xe000, height / 4., ""),
                 "square" | "line" => {
-                    self.line(x, top, 0., height, 0.147);
+                    self.line(x, top, 0., height, spacing::BARLINE);
                     for y in [top, bottom].into_iter().filter(|_| g.symbol == "square") {
-                        self.line(x, y, left - x, 0., 0.147);
+                        self.line(x, y, left - x, 0., spacing::BARLINE);
                     }
                 }
                 _ => (),
@@ -688,7 +688,7 @@ impl System<'_> {
         let staves = &self.measures[0].bar.staves;
         let bottom = |j: usize| bases[j] + staves[j].depth();
         if bases.len() > 1 {
-            page.line(left, 0., 0., bottom(bases.len() - 1), 0.147);
+            page.line(left, 0., 0., bottom(bases.len() - 1), spacing::BARLINE);
         }
         for j in (1..bases.len()).filter(|j| staves[j - 1].grand) {
             page.glyph(
@@ -868,7 +868,7 @@ impl Score {
                     let first = 2.5 - lines.len().saturating_sub(1) as f32 * label_size * 0.64;
                     for (k, line) in lines.iter().enumerate() {
                         let size = label_size.min(room / text_width(line, 1., large_print));
-                        let y = first + k as f32 * label_size * 1.29;
+                        let y = first + k as f32 * label_size * LINE;
                         staff.caption((room + 3.) / 2., y, line, size, "label");
                     }
                 }
@@ -985,8 +985,8 @@ impl Page {
         for e in &mut carry.extenders {
             (e.from, e.to) = (left, left);
         }
-        let size = self.pick(2.2, 1.85);
         let large = self.large_print;
+        let size = spacing::lyric_size(large);
         let half = |l: &Lyric| l.half(size, large);
         let frets = carry.frets.values_mut().map(|v| &mut v.0);
         for from in frets.chain(carry.arcs.values_mut().map(|v| &mut v.0)) {
@@ -1185,7 +1185,6 @@ impl Page {
         }
         let baseline = sky.edge(left, right, true) + 1.83;
         let from = self.items.len();
-        let size = self.pick(2.2, 1.85);
         let step = if lyrics.iter().any(|(_, l)| l.dots != 0) {
             2.93
         } else {
@@ -1312,6 +1311,8 @@ impl Page {
 
 type Beamed<'a> = (&'a Measure<'a>, &'a Note);
 
+// From one beam to the next.
+const BEAM_STEP: f32 = 0.88;
 // Tremolo strokes stay as far from other ink as from one another.
 const STROKE_STEP: f32 = 0.74;
 const STROKE_TILT: f32 = 0.54;
@@ -1591,10 +1592,12 @@ impl Page {
             let depth = group.iter().map(|a| a.1.value).max().unwrap();
             let grouped = group.len() > 1;
             let levels = if grouped { (depth - 4).max(0) } else { 0 };
-            let mut length = (3.21 + levels as f32 * 0.88) * scale;
+            let mut length = (3.21 + levels as f32 * BEAM_STEP) * scale;
             // Tremolo strokes need room between the heads and the beams.
             let hung = |value: i8| match value - 3 {
-                more @ 0.. if grouped => (font::BEAM + more as f32 * 0.88) * scale + STROKE_WHITE,
+                more @ 0.. if grouped => {
+                    (font::BEAM + more as f32 * BEAM_STEP) * scale + STROKE_WHITE
+                }
                 0.. => {
                     let [_, top, _, bottom] = font::glyph(n.flag(up)).2;
                     top.abs().max(bottom.abs()) * scale + STROKE_WHITE
@@ -1639,14 +1642,14 @@ impl Page {
                 Some(false) => 1. - (x - start) / span.max(1.),
             };
             for (level, dx) in beams(group, i, |(m, a)| m.x(a)) {
-                let drop = |x| dir * (font::BEAM / 2. + level * 0.88 * spread(x)) * scale;
+                let drop = |x| dir * (font::BEAM / 2. + level * BEAM_STEP * spread(x)) * scale;
                 let y = tip - drop(x);
                 let rise = tip + dx * slope - drop(x + dx) - y;
                 self.line(sx, y, dx, rise, font::BEAM * scale);
             }
             if let Some((_, next)) = group.get(i + 1).filter(|_| !n.grace) {
                 let more = (n.value.min(next.value) - 3).max(0) as f32;
-                let edge = tip - dir * (font::BEAM + more * 0.88) * scale;
+                let edge = tip - dir * (font::BEAM + more * BEAM_STEP) * scale;
                 carry.beams.insert(n.voice, (sx, edge, slope, -dir));
             } else if !n.grace {
                 carry.beams.remove(&n.voice);
@@ -1675,7 +1678,7 @@ impl Page {
             } else if let Some((from, h)) = carry.tremolos.remove(&n.voice) {
                 let rise = (y - h).clamp(-0.9, 0.9);
                 for k in 0..n.tremolo {
-                    let y = (y + h - rise) / 2. - dir * (0.61 + k as f32 * 0.88);
+                    let y = (y + h - rise) / 2. - dir * (0.61 + k as f32 * BEAM_STEP);
                     self.line(from + 0.5, y, (x - from - 1.).max(0.5), rise, font::BEAM);
                 }
             }
@@ -1847,7 +1850,7 @@ impl Page {
                 self.line(sx(g[i]), a, 0., y - a, font::STEM);
             }
             for (level, dx) in beams(g, i, sx) {
-                self.line(sx(g[i]), y + level * 0.88, dx, 0., font::BEAM);
+                self.line(sx(g[i]), y + level * BEAM_STEP, dx, 0., font::BEAM);
             }
         });
     }

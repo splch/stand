@@ -179,9 +179,9 @@ const SIGNS: &[(&str, u16)] = &[
     ("double-tongue", 0xe5f0), ("triple-tongue", 0xe5f2), ("vertical-turn", 0xe56a),
     ("inverted-vertical-turn", 0xe56b), ("shake", 0xe56e), ("haydn", 0xe56f),
     ("schleifer", 0xe587), ("half-muted", 0xe5e6), ("fingernails", 0xe636), ("golpe", 0xe842),
-    ("heel", 0xe661), ("toe", 0xe664), ("fermata", 0xe4c0), ("harmon-mute", 0xe5e8), ("scoop", 0xe5d0), ("doit", 0xe5d5),
-    ("falloff", 0xe5d7), ("plop", 0xe5e0), ("flip", 0xe5e1), ("smear", 0xe5e2),
-    ("brass-bend", 0xe5e3),
+    ("heel", 0xe661), ("toe", 0xe664), ("fermata", 0xe4c0), ("harmon-mute", 0xe5e8),
+    ("scoop", 0xe5d0), ("doit", 0xe5d5), ("falloff", 0xe5d7), ("plop", 0xe5e0),
+    ("flip", 0xe5e1), ("smear", 0xe5e2), ("brass-bend", 0xe5e3),
 ];
 
 #[derive(Clone, Copy)]
@@ -598,7 +598,7 @@ impl<'a, 'input> Part<'a, 'input> {
                     marks::read(n, b, self.offset + j, at, frames);
                 }
                 "note" => {
-                    // A note that fails keeps its time, as a rest if it has no head.
+                    // A note that fails keeps its time, and prints as a rest if only its head failed.
                     if let Err(defect) = self.note(n, b, dt) {
                         self.repair(&defect)?;
                     }
@@ -1134,9 +1134,9 @@ impl Score {
                     let print = |k| children(m, "print").any(|e| e.attribute(k) == Some("yes"));
                     b.new_page = print("new-page");
                     b.new_line = b.new_page || print("new-system");
-                }
-                if p == 0 && m.attribute("implicit") != Some("yes") {
-                    b.number = m.attribute("number").unwrap_or("").into();
+                    if m.attribute("implicit") != Some("yes") {
+                        b.number = m.attribute("number").unwrap_or("").into();
+                    }
                 }
                 state.measure(m, b, &mut score.frames)?;
                 b.staves[offset].paired |= paired;

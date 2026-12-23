@@ -31,7 +31,9 @@ pub struct Score {
     pub rights: String,
     /// Staff spaces reserved on the first page for a figure the host draws.
     pub figure_height: f32,
+    /// Chord diagrams: a name and each string's fret from the lowest, with -1 for a muted string.
     pub frames: Vec<(String, Vec<i16>)>,
+    /// Capos and unusual tunings, one per line.
     pub tuning: String,
     names: Vec<String>,
     short: Vec<String>,
@@ -243,8 +245,11 @@ pub struct Page {
     pub items: Vec<Item>,
     /// Top and bottom of the ink in each system.
     pub systems: Vec<(f32, f32)>,
+    /// Top and bottom of the title block.
     pub header: Option<(f32, f32)>,
+    /// Top and bottom of the space for the host's figure.
     pub figure: Option<(f32, f32)>,
+    /// Staves in each system.
     pub staves: usize,
     /// Each staff's item range, key and TAB string count.
     pub groups: Vec<(usize, usize, i8, u8)>,
