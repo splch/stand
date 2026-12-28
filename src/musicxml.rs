@@ -451,6 +451,7 @@ impl Finger<'_, '_> {
         let alter = |f: &Self| parsed::<f32>(f.note, "alter").unwrap_or(0.);
         let label = |f: &Self| f.mark.text().unwrap_or("").trim().to_owned();
         self.time == other.time
+            && has(self.note, "grace") == has(other.note, "grace")
             && same("step")
             && same("octave")
             && alter(self) == alter(other)
@@ -976,7 +977,7 @@ impl<'a, 'input> Part<'a, 'input> {
         h.tie_side = tied("start").or(tied("stop")).and_then(side);
         h.symbol = match text(n, "notehead") {
             "none" => Some(NO_HEAD),
-            "" if has(n, "touching-pitch") => Some(0xe1b8),
+            "" if visible(n).any(|e| e.has_tag_name("touching-pitch")) => Some(0xe1b8),
             "x" => Some(0xe0a9),
             "cross" => Some(0xe0af),
             "inverted triangle" => Some(0xe0c7),
