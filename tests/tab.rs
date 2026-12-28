@@ -3,6 +3,8 @@ use common::*;
 use stand_engraver::Shape;
 
 const TAB: &str = "<attributes><clef><sign>TAB</sign></clef></attributes>";
+const PAIRED: &str = "<attributes><staves>2</staves><clef number=\"1\"><sign>G</sign></clef>
+    <clef number=\"2\"><sign>TAB</sign></clef></attributes>";
 
 fn fretted(pitch: &str, string: usize, fret: u8, mark: &str, technical: &str) -> String {
     let place = format!("<string>{string}</string><fret>{fret}</fret>{technical}");
@@ -123,5 +125,74 @@ fn a_staff_can_leave_tab() {
         assert_eq!(frets(&p).len(), 1);
         assert_eq!(glyphs(&p, 0xe0a4).count(), 1);
         assert_eq!(p.bars[1].height, 4.);
+    }
+}
+
+#[test]
+fn notation_beside_tab_keeps_its_fingerings() {
+    let techniques =
+        "<hammer-on type=\"start\">H</hammer-on><bend><bend-alter>2</bend-alter></bend>";
+    let fingers = "<fingering>3</fingering><pluck>i</pluck>";
+    let marks = format!("<notations><technical>{fingers}{techniques}</technical></notations>");
+    // Some files repeat the fingerings at the TAB, shown or hidden.
+    for print in ["yes", "no"] {
+        let copy = format!(
+            "<notations print-object=\"{print}\"><technical>{fingers}</technical></notations><staff>2</staff></note>"
+        );
+        let tab = fretted("E4", 1, 0, "", techniques).replace("</note>", &copy);
+        let p = bars(&[&format!(
+            "{PAIRED}{}<backup><duration>1</duration></backup>{tab}",
+            note("E4", 1, &marks)
+        )]);
+        let svg = p.svg();
+        // Each is drawn once, the techniques at the TAB.
+        assert!(!svg.contains("↑full"));
+        for text in ["3", "i", "H", "full"] {
+            assert_eq!(svg.matches(&format!(">{text}</text>")).count(), 1, "{text}");
+        }
+        assert!(find(&p, "3").y < p.bars[0].y);
+    }
+}
+
+#[test]
+fn a_tab_fingering_is_left_out_only_where_its_note_has_it_on_the_notation() {
+    let finger = "<fingering>4</fingering>";
+    let marked = format!("<notations><technical>{finger}</technical></notations>");
+    let on_tab = |n: String| n.replace("</note>", "<staff>2</staff></note>");
+    // The lower note has the fingering on both staves, the upper one on the TAB or not at all.
+    for (upper, drawn) in [("", 1), (finger, 2)] {
+        let music = [
+            note("C4", 1, &marked),
+            in_chord(&note("F4", 1, "")),
+            "<backup><duration>1</duration></backup>".into(),
+            on_tab(fretted("C4", 2, 1, "", finger)),
+            on_tab(in_chord(&fretted("F4", 1, 1, "", upper))),
+        ]
+        .concat();
+        let p = bars(&[&format!("{PAIRED}{music}")]);
+        let shown = texts(&p).iter().filter(|t| t.0 == "4").count();
+        assert_eq!(shown, drawn);
+    }
+}
+
+#[test]
+fn hidden_notations_are_not_drawn() {
+    let bend = "<technical><bend><bend-alter>2</bend-alter></bend></technical>";
+    for (staff, signs) in [
+        (TAB, bend),
+        (TAB, "<technical><fingering>3</fingering></technical>"),
+        ("", bend),
+        ("", "<articulations><staccato/></articulations>"),
+        ("", "<dynamics><f/></dynamics>"),
+        ("", "<fermata/>"),
+    ] {
+        let draw = |notations: &str| {
+            let end = format!("{notations}</note>");
+            let n = fretted("E4", 1, 0, "", "").replace("</note>", &end);
+            bars(&[&format!("{staff}{n}")]).svg()
+        };
+        let hidden = format!("<notations print-object=\"no\">{signs}</notations>");
+        assert_eq!(draw(&hidden), draw(""), "{signs}");
+        assert_ne!(draw(&hidden.replace("no\"", "yes\"")), draw(""), "{signs}");
     }
 }
