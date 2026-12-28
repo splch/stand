@@ -179,11 +179,18 @@ impl Staff {
 
 // String 1 is the top line. Missing positions are never interpreted as open strings.
 pub fn fret(n: Node, s: Staff) -> Result<Head, String> {
-    let string = parsed::<u8>(n, "string")
+    // Prefer a visible position to a hidden one.
+    let place = |tag: &str| {
+        let shown = visible(n).find(|e| e.has_tag_name(tag));
+        shown.map_or(text(n, tag), |e| e.text().unwrap_or("").trim())
+    };
+    let string = place("string")
+        .parse::<u8>()
+        .ok()
         .filter(|v| (1..=s.strings).contains(v))
         .ok_or("missing TAB string")?;
     let ghost = children(n, "notehead").any(|c| c.attribute("parentheses") == Some("yes"));
-    let label = match text(n, "fret") {
+    let label = match place("fret") {
         _ if text(n, "notehead") == "x" || has(n, "unpitched") => "x".into(),
         "" => "?".into(),
         f if visible(n).any(|e| e.has_tag_name("harmonic")) => format!("<{f}>"),

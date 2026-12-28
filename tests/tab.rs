@@ -185,6 +185,10 @@ fn hidden_notations_are_not_drawn() {
         ("", "<articulations><staccato/></articulations>"),
         ("", "<dynamics><f/></dynamics>"),
         ("", "<fermata/>"),
+        (
+            "",
+            "<technical><harmonic><artificial/><touching-pitch/></harmonic></technical>",
+        ),
     ] {
         let draw = |notations: &str| {
             let end = format!("{notations}</note>");
@@ -195,4 +199,44 @@ fn hidden_notations_are_not_drawn() {
         assert_eq!(draw(&hidden), draw(""), "{signs}");
         assert_ne!(draw(&hidden.replace("no\"", "yes\"")), draw(""), "{signs}");
     }
+}
+
+#[test]
+fn a_grace_note_and_its_main_note_keep_their_own_fingerings() {
+    let finger = "<fingering>4</fingering>";
+    let marked = format!("<notations><technical>{finger}</technical></notations>");
+    let grace = |n: String| {
+        n.replace("<note>", "<note><grace/>")
+            .replace("<duration>1</duration>", "")
+    };
+    let on_tab = |n: String| n.replace("</note>", "<staff>2</staff></note>");
+    // One has its fingering on the notation, the other on the TAB.
+    for [a, b, c, d] in [[&*marked, "", "", finger], ["", &*marked, finger, ""]] {
+        let music = [
+            grace(note("E4", 1, a)),
+            note("E4", 1, b),
+            "<backup><duration>1</duration></backup>".into(),
+            on_tab(grace(fretted("E4", 1, 0, "", c))),
+            on_tab(fretted("E4", 1, 0, "", d)),
+        ]
+        .concat();
+        let p = bars(&[&format!("{PAIRED}{music}")]);
+        assert_eq!(texts(&p).iter().filter(|t| t.0 == "4").count(), 2);
+    }
+}
+
+#[test]
+fn a_visible_tab_position_wins_over_a_hidden_one() {
+    let place = |string, fret, print| {
+        fretted("E4", string, fret, "", "")
+            .split_once("<notations>")
+            .map(|(_, rest)| format!("<notations print-object=\"{print}\">{rest}"))
+            .unwrap()
+            .replace("</note>", "")
+    };
+    let draw = |places: &str| bars(&[&format!("{TAB}{}", note("E4", 1, places))]).svg();
+    let (hidden, visible) = (place(1, 0, "no"), place(2, 5, "yes"));
+    assert_eq!(draw(&format!("{hidden}{visible}")), draw(&visible));
+    // A hidden position still places a note that has no other.
+    assert!(draw(&hidden).contains(">0</text>"));
 }
