@@ -651,8 +651,13 @@ impl Page {
                 m.text.clear();
             }
         }
-        // Set chord names on one baseline before stacking tempo and rehearsal marks.
-        marks.sort_by_key(|(_, m)| !matches!(m.kind.as_str(), "harmony" | "implied" | "effect"));
+        // Set chord names on one baseline, then fingerings by their notes, before stacking tempo
+        // and rehearsal marks.
+        marks.sort_by_key(|(_, m)| match m.kind.as_str() {
+            "harmony" | "implied" | "effect" => 0,
+            "fingering" => 1,
+            _ => 2,
+        });
         let harmony_y = sky.edge(left, right, false) - 0.65;
         let mut spans = vec![];
         for (cx, m) in marks {

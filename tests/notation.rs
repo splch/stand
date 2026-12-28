@@ -1213,3 +1213,28 @@ fn swing_shows_its_note_groups() {
     }
     find(&p, "³");
 }
+
+#[test]
+fn a_tempo_mark_stands_over_the_fingerings() {
+    let tempo = direction(
+        "<metronome><beat-unit>quarter</beat-unit><per-minute>80</per-minute></metronome>",
+    );
+    let finger = |n| {
+        let mark = format!("<fingering>{n}</fingering>");
+        note(
+            "C5",
+            2,
+            &format!("<notations><technical>{mark}</technical></notations>"),
+        )
+    };
+    let music = format!("{}{}", finger(3), finger(1));
+    let plain = bars(&[&music]);
+    let p = bars(&[&format!("{tempo}{music}")]);
+    // The tempo mark moves neither fingering away from its note.
+    let height = |p: &stand_engraver::Page, n: &str| p.bars[0].y - find(p, n).y;
+    for n in ["3", "1"] {
+        assert!((height(&p, n) - height(&plain, n)).abs() < 1e-4, "{n}");
+    }
+    let mark = texts(&p).iter().find(|t| t.0.contains("80")).unwrap().2;
+    assert!(mark.y < find(&p, "3").y);
+}
