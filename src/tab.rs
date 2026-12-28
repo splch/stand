@@ -1,5 +1,5 @@
 use super::{
-    musicxml::{children, has, hidden, parsed, text},
+    musicxml::{children, has, parsed, text, visible},
     *,
 };
 use roxmltree::Node;
@@ -146,7 +146,7 @@ fn amount(tones: f32) -> String {
 
 fn read_bends(n: Node) -> Vec<Bend> {
     let mut level = 0_f32;
-    let bends = n.descendants().filter(|e| e.has_tag_name("bend"));
+    let bends = visible(n).filter(|e| e.has_tag_name("bend"));
     bends
         .map(|e| {
             let delta = parsed::<f32>(e, "bend-alter").unwrap_or(0.) / 2.;
@@ -186,7 +186,7 @@ pub fn fret(n: Node, s: Staff) -> Result<Head, String> {
     let label = match text(n, "fret") {
         _ if text(n, "notehead") == "x" || has(n, "unpitched") => "x".into(),
         "" => "?".into(),
-        f if has(n, "harmonic") => format!("<{f}>"),
+        f if visible(n).any(|e| e.has_tag_name("harmonic")) => format!("<{f}>"),
         f if ghost => format!("({f})"),
         f => f.into(),
     };
@@ -223,14 +223,30 @@ pub fn unpitched(n: Node, key: Option<u8>) -> Head {
     }
 }
 
-// Notation beside TAB shows only its fingerings. The TAB shows the other techniques.
-pub fn effects(n: Node, b: &mut Bar, staff: usize, time: u32, beside_tab: bool) {
+pub fn finger(e: Node, b: &mut Bar, staff: usize, time: u32) {
+    let text = e.text().unwrap_or("").trim();
+    if e.has_tag_name("pluck") {
+        add(b, staff, time, text);
+    } else {
+        let below = e.attribute("placement") == Some("below");
+        b.mark(staff, time, "fingering", text, below);
+    }
+}
+
+// In a part with notation and TAB, the TAB shows the techniques, and the fingerings of both wait
+// for the end of the bar.
+pub fn effects(n: Node, b: &mut Bar, staff: usize, time: u32, paired: bool) {
     let tab = b.staves[staff].strings > 0;
-    let shown = |e: &Node| e.is_element() && !e.ancestors().any(hidden);
-    for e in n.descendants().filter(shown) {
+    for e in visible(n) {
         let start = e.attribute("type") == Some("start");
         let label = match e.tag_name().name() {
-            name if beside_tab && !matches!(name, "fingering" | "pluck") => continue,
+            "fingering" | "pluck" => {
+                if !paired {
+                    finger(e, b, staff, time);
+                }
+                continue;
+            }
+            _ if paired && !tab => continue,
             "hammer-on" if start => "H",
             "pull-off" if start => "P",
             "slide" if start && tab => "sl.",
@@ -239,20 +255,14 @@ pub fn effects(n: Node, b: &mut Bar, staff: usize, time: u32, beside_tab: bool) 
             "tied" if tab && e.attribute("type") == Some("let-ring") => "let ring",
             "string" if tab => continue,
             // Circle a string number outside TAB.
-            "fingering" | "string" => {
-                let mut text = e.text().unwrap_or("").trim().to_owned();
-                if e.has_tag_name("string") {
-                    let number = text.parse().ok().filter(|i| (1..=12).contains(i));
-                    let Some(c) = number.and_then(|i: u32| char::from_u32(0x245f + i)) else {
-                        continue;
-                    };
-                    text = c.into();
+            "string" => {
+                let number = parsed(e, "string").filter(|i| (1..=12).contains(i));
+                if let Some(c) = number.and_then(|i: u32| char::from_u32(0x245f + i)) {
+                    let below = e.attribute("placement") == Some("below");
+                    b.mark(staff, time, "fingering", &c.to_string(), below);
                 }
-                let below = e.attribute("placement") == Some("below");
-                b.mark(staff, time, "fingering", &text, below);
                 continue;
             }
-            "pluck" => e.text().unwrap_or(""),
             "other-technical" | "other-articulation" | "other-ornament" | "handbell" => {
                 add(b, staff, time, &marks::other(e));
                 continue;
@@ -286,7 +296,7 @@ pub fn effects(n: Node, b: &mut Bar, staff: usize, time: u32, beside_tab: bool) 
         };
         add(b, staff, time, label);
     }
-    if tab || beside_tab {
+    if tab || paired {
         return;
     }
     // Spell out bends beside standard notation.

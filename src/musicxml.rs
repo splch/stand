@@ -32,6 +32,11 @@ pub(super) fn children<'a, 'input>(
 pub(super) fn hidden(node: Node) -> bool {
     node.attribute("print-object") == Some("no")
 }
+// The elements in a note, but not those in hidden notations.
+pub(super) fn visible<'a, 'input>(n: Node<'a, 'input>) -> impl Iterator<Item = Node<'a, 'input>> {
+    n.descendants()
+        .filter(|e| e.is_element() && !e.ancestors().any(hidden))
+}
 // Attributes without a staff number apply to the whole part.
 fn applies(node: Node, staff: usize) -> bool {
     attr::<usize>(node, "number").is_none_or(|n| n == staff + 1)
@@ -41,8 +46,7 @@ fn typed<'a, 'input>(
     tag: &str,
     kind: &str,
 ) -> impl Iterator<Item = Node<'a, 'input>> {
-    n.descendants()
-        .filter(move |e| e.has_tag_name(tag) && e.attribute("type") == Some(kind))
+    visible(n).filter(move |e| e.has_tag_name(tag) && e.attribute("type") == Some(kind))
 }
 // Whether any of these tags starts and stops here.
 pub(super) fn span(n: Node, tags: &[&str]) -> (bool, bool) {
@@ -198,8 +202,7 @@ impl Note {
         let stem = inherited(n, first, "stem");
         let grace = children(first, "grace").next();
         let kind = children(first, "type").next();
-        let mut tuplets = typed(n, "tuplet", "start");
-        let tuplet = tuplets.find(|e| !e.parent().is_some_and(hidden));
+        let tuplet = typed(n, "tuplet", "start").next();
         let tuplet = tuplet.map(|e| Tuplet {
             number: number(e),
             text: match (e.attribute("show-number"), text(n, "actual-notes")) {
@@ -241,8 +244,9 @@ impl Note {
     }
 
     fn notations(&mut self, n: Node) {
+        let signs: Vec<_> = visible(n).collect();
         for &(tag, mut code) in SIGNS {
-            let Some(e) = n.descendants().find(|e| e.has_tag_name(tag)) else {
+            let Some(&e) = signs.iter().find(|e| e.has_tag_name(tag)) else {
                 continue;
             };
             match tag {
@@ -270,7 +274,7 @@ impl Note {
                 self.marks.push((code, side(e)));
             }
         }
-        for e in n.descendants().filter(Node::is_element) {
+        for e in signs {
             match e.tag_name().name() {
                 "tremolo" => {
                     self.tremolo = parsed::<u8>(e, "tremolo").unwrap_or(0).min(8);
@@ -335,21 +339,6 @@ impl Bar {
     pub fn mark(&mut self, staff: usize, time: u32, kind: &str, text: &str, below: bool) {
         self.marks
             .push(Mark::new(staff, time, kind, text.into(), below));
-    }
-
-    // Draw a fingering written on both notation and its TAB on the notation alone.
-    // `part` is the part's first staff.
-    fn share_fingerings(&mut self, part: usize) {
-        let mut marks = std::mem::take(&mut self.marks);
-        // Beside TAB, the only effects on notation are plucking letters.
-        let finger =
-            |m: &Mark| m.staff >= part && matches!(m.kind.as_str(), "fingering" | "effect");
-        let tab = |m: &Mark| self.staff_at(m.staff, m.time).strings > 0;
-        let key = |m: &Mark| (m.time, m.kind.clone(), m.text.clone());
-        let notation = marks.iter().filter(|m| finger(m) && !tab(m));
-        let shown: BTreeSet<_> = notation.map(key).collect();
-        marks.retain(|m| !(finger(m) && tab(m) && shown.contains(&key(m))));
-        self.marks = marks;
     }
 
     pub fn staff_at(&self, staff: usize, time: u32) -> Staff {
@@ -447,6 +436,29 @@ struct End {
     id: u32,
 }
 
+// A fingering or plucking letter in a part with both notation and TAB.
+struct Finger<'a, 'input> {
+    note: Node<'a, 'input>,
+    mark: Node<'a, 'input>,
+    staff: usize,
+    time: u32,
+}
+
+impl Finger<'_, '_> {
+    // Whether both mark the same note in the same way.
+    fn repeats(&self, other: &Self) -> bool {
+        let same = |tag: &str| text(self.note, tag) == text(other.note, tag);
+        let alter = |f: &Self| parsed::<f32>(f.note, "alter").unwrap_or(0.);
+        let label = |f: &Self| f.mark.text().unwrap_or("").trim().to_owned();
+        self.time == other.time
+            && same("step")
+            && same("octave")
+            && alter(self) == alter(other)
+            && self.mark.tag_name() == other.mark.tag_name()
+            && label(self) == label(other)
+    }
+}
+
 // Cursor and staff state for one part. Chords reset at each bar.
 struct Part<'a, 'input> {
     log: Option<&'a mut Vec<String>>, // none in strict mode
@@ -465,6 +477,7 @@ struct Part<'a, 'input> {
     bar: usize,
     open: Vec<End>,
     pairs: BTreeMap<u32, bool>,
+    fingers: Vec<Finger<'a, 'input>>,
 }
 
 impl<'a, 'input> Part<'a, 'input> {
@@ -518,6 +531,7 @@ impl<'a, 'input> Part<'a, 'input> {
             bar: 0,
             open: vec![],
             pairs: BTreeMap::new(),
+            fingers: vec![],
         }
     }
 
@@ -561,6 +575,18 @@ impl<'a, 'input> Part<'a, 'input> {
         });
         self.open.push(end);
         (id, false)
+    }
+
+    // Draw the bar's fingerings once the notation and the TAB are read. A TAB fingering that
+    // repeats one on the notation is left out.
+    fn fingerings(&mut self, b: &mut Bar) {
+        let fingers = std::mem::take(&mut self.fingers);
+        let tab = |b: &Bar, f: &Finger| b.staff_at(f.staff, f.time).strings > 0;
+        for f in &fingers {
+            if !tab(b, f) || !fingers.iter().any(|o| !tab(b, o) && f.repeats(o)) {
+                tab::finger(f.mark, b, f.staff, f.time);
+            }
+        }
     }
 
     // Carry the staves into a bar.
@@ -805,9 +831,19 @@ impl<'a, 'input> Part<'a, 'input> {
         let index = self.offset + j;
         let onset = chord.onset;
         let staff = b.staff_at(index, onset);
-        let beside_tab = staff.strings == 0 && self.staves.iter().any(|s| s.strings > 0);
-        tab::effects(n, b, index, onset, beside_tab);
-        for d in children(n, "notations").flat_map(|c| children(c, "dynamics")) {
+        let tabs = self.staves.iter().filter(|s| s.strings > 0).count();
+        let paired = tabs > 0 && tabs < self.staves.len();
+        tab::effects(n, b, index, onset, paired);
+        if paired {
+            let marks = visible(n).filter(|e| matches!(e.tag_name().name(), "fingering" | "pluck"));
+            self.fingers.extend(marks.map(|mark| Finger {
+                note: n,
+                mark,
+                staff: index,
+                time: onset,
+            }));
+        }
+        for d in visible(n).filter(|e| e.has_tag_name("dynamics")) {
             let (kind, label) = marks::dynamics(d);
             let below = d.attribute("placement") != Some("above");
             b.mark(index, onset, kind, &label, below);
@@ -832,7 +868,7 @@ impl<'a, 'input> Part<'a, 'input> {
             ("delayed-turn", "\u{e567}"),
             ("delayed-inverted-turn", "\u{e568}"),
         ] {
-            if has(n, tag) {
+            if visible(n).any(|e| e.has_tag_name(tag)) {
                 b.mark(index, onset.midpoint(after), "ornament", turn, false);
             }
         }
@@ -861,10 +897,7 @@ impl<'a, 'input> Part<'a, 'input> {
         };
         // Close curves before opening others with the same number.
         for (kind, start) in [("stop", false), ("start", true)] {
-            for e in n
-                .descendants()
-                .filter(|e| e.attribute("type") == Some(kind))
-            {
+            for e in visible(n).filter(|e| e.attribute("type") == Some(kind)) {
                 let curve = match e.tag_name().name() {
                     "slur" => Curve::Slur(number(e)),
                     "glissando" => Curve::Glissando(number(e)),
@@ -1014,7 +1047,7 @@ impl<'a, 'input> Part<'a, 'input> {
 
 // Set the trill sign as the label of its wavy line, with any accidental.
 fn trills(n: Node, note: &mut Note, marks: &mut Vec<Mark>, after: u32) {
-    let waves = n.descendants().filter(|e| e.has_tag_name("wavy-line"));
+    let waves = visible(n).filter(|e| e.has_tag_name("wavy-line"));
     let mut waves = waves.peekable();
     while let Some(e) = waves.next() {
         let (start, last) = (e.attribute("type") == Some("start"), waves.peek().is_none());
@@ -1153,7 +1186,7 @@ impl Score {
                     }
                 }
                 state.measure(m, b, &mut score.frames)?;
-                b.share_fingerings(offset);
+                state.fingerings(b);
                 b.staves[offset].paired |= paired;
             }
             // Leave the bars that a part lacks empty.
