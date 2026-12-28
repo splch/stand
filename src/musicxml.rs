@@ -337,6 +337,21 @@ impl Bar {
             .push(Mark::new(staff, time, kind, text.into(), below));
     }
 
+    // Draw a fingering written on both notation and its TAB on the notation alone.
+    // `part` is the part's first staff.
+    fn share_fingerings(&mut self, part: usize) {
+        let mut marks = std::mem::take(&mut self.marks);
+        // Beside TAB, the only effects on notation are plucking letters.
+        let finger =
+            |m: &Mark| m.staff >= part && matches!(m.kind.as_str(), "fingering" | "effect");
+        let tab = |m: &Mark| self.staff_at(m.staff, m.time).strings > 0;
+        let key = |m: &Mark| (m.time, m.kind.clone(), m.text.clone());
+        let notation = marks.iter().filter(|m| finger(m) && !tab(m));
+        let shown: BTreeSet<_> = notation.map(key).collect();
+        marks.retain(|m| !(finger(m) && tab(m) && shown.contains(&key(m))));
+        self.marks = marks;
+    }
+
     pub fn staff_at(&self, staff: usize, time: u32) -> Staff {
         latest(&self.clefs, staff, time).unwrap_or(self.staves[staff])
     }
@@ -790,9 +805,8 @@ impl<'a, 'input> Part<'a, 'input> {
         let index = self.offset + j;
         let onset = chord.onset;
         let staff = b.staff_at(index, onset);
-        if staff.strings > 0 || self.staves.iter().all(|s| s.strings == 0) {
-            tab::effects(n, b, index, onset);
-        }
+        let beside_tab = staff.strings == 0 && self.staves.iter().any(|s| s.strings > 0);
+        tab::effects(n, b, index, onset, beside_tab);
         for d in children(n, "notations").flat_map(|c| children(c, "dynamics")) {
             let (kind, label) = marks::dynamics(d);
             let below = d.attribute("placement") != Some("above");
@@ -1139,6 +1153,7 @@ impl Score {
                     }
                 }
                 state.measure(m, b, &mut score.frames)?;
+                b.share_fingerings(offset);
                 b.staves[offset].paired |= paired;
             }
             // Leave the bars that a part lacks empty.

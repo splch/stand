@@ -1,5 +1,5 @@
 use super::{
-    musicxml::{children, has, parsed, text},
+    musicxml::{children, has, hidden, parsed, text},
     *,
 };
 use roxmltree::Node;
@@ -223,11 +223,14 @@ pub fn unpitched(n: Node, key: Option<u8>) -> Head {
     }
 }
 
-pub fn effects(n: Node, b: &mut Bar, staff: usize, time: u32) {
+// Notation beside TAB shows only its fingerings. The TAB shows the other techniques.
+pub fn effects(n: Node, b: &mut Bar, staff: usize, time: u32, beside_tab: bool) {
     let tab = b.staves[staff].strings > 0;
-    for e in n.descendants().filter(Node::is_element) {
+    let shown = |e: &Node| e.is_element() && !e.ancestors().any(hidden);
+    for e in n.descendants().filter(shown) {
         let start = e.attribute("type") == Some("start");
         let label = match e.tag_name().name() {
+            name if beside_tab && !matches!(name, "fingering" | "pluck") => continue,
             "hammer-on" if start => "H",
             "pull-off" if start => "P",
             "slide" if start && tab => "sl.",
@@ -283,7 +286,7 @@ pub fn effects(n: Node, b: &mut Bar, staff: usize, time: u32) {
         };
         add(b, staff, time, label);
     }
-    if tab {
+    if tab || beside_tab {
         return;
     }
     // Spell out bends beside standard notation.

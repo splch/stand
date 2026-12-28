@@ -125,3 +125,31 @@ fn a_staff_can_leave_tab() {
         assert_eq!(p.bars[1].height, 4.);
     }
 }
+
+#[test]
+fn notation_beside_tab_keeps_its_fingerings() {
+    let clefs = "<attributes><staves>2</staves><clef number=\"1\"><sign>G</sign></clef>
+        <clef number=\"2\"><sign>TAB</sign></clef></attributes>";
+    let techniques =
+        "<hammer-on type=\"start\">H</hammer-on><bend><bend-alter>2</bend-alter></bend>";
+    let fingers = "<fingering>3</fingering><pluck>i</pluck>";
+    let marks = format!("<notations><technical>{fingers}{techniques}</technical></notations>");
+    // Some files repeat the fingerings at the TAB, shown or hidden.
+    for print in ["yes", "no"] {
+        let copy = format!(
+            "<notations print-object=\"{print}\"><technical>{fingers}</technical></notations><staff>2</staff></note>"
+        );
+        let tab = fretted("E4", 1, 0, "", techniques).replace("</note>", &copy);
+        let p = bars(&[&format!(
+            "{clefs}{}<backup><duration>1</duration></backup>{tab}",
+            note("E4", 1, &marks)
+        )]);
+        let svg = p.svg();
+        // Each is drawn once, the techniques at the TAB.
+        assert!(!svg.contains("↑full"));
+        for text in ["3", "i", "H", "full"] {
+            assert_eq!(svg.matches(&format!(">{text}</text>")).count(), 1, "{text}");
+        }
+        assert!(find(&p, "3").y < p.bars[0].y);
+    }
+}
